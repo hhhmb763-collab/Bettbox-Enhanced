@@ -50,7 +50,9 @@ const lastManagedScriptVersionKey = 'last_managed_script_version';
 const scriptCacheVersion = 4;
 const restartAutoStartKey = 'restart_auto_start';
 const double dialogCommonWidth = 300;
-const repository = 'appshubcc/Bettbox';
+// Bettbox Enhanced fork: app updates come from this repo, not upstream.
+const repository = 'hhhmb763-collab/Bettbox-Enhanced';
+const upstreamRepository = 'appshubcc/Bettbox';
 const ipInfoToken = String.fromEnvironment('IPINFO_TOKEN', defaultValue: '');
 const defaultExternalControllerPort = 9090;
 const maxMobileWidth = 600;

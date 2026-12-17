@@ -84,3 +84,5 @@ app.*.map.json
 /assets/data/ASN.mmdb
 /assets/data/BundleMRS.7z
 /test/private/
+
+!release-notes/*.md

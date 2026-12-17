@@ -207,6 +207,28 @@ extension GlobalStateTasks on GlobalState {
     if (includeVpnService) {
       await service?.startVpn();
     }
+    if (RootVpnRoute.enabledCached) {
+      // Original VPN is up (or coming up); root adds a policy route
+      // so non-app uids (chroot etc.) enter the same VPN TUN.
+      final res = await RootVpnRoute.startRoute();
+      if (!res.ok) {
+        startTime = null;
+        await RootVpnRoute.stopRoute();
+        await clashCore.stopListener();
+        await service?.stopVpn();
+        stopUpdateTasks();
+        final zh = Intl.getCurrentLocale().toLowerCase().startsWith('zh');
+        await showMessage(
+          title: zh ? '非App进程路由失败' : 'Non-app routing failed',
+          message: TextSpan(
+            text:
+                '${res.message}\n\n'
+                '${zh ? 'VPN 已停止，避免只有 App 走代理、非 App 进程直连。请确认已在 KernelSU / Magisk 给本 App 授权 root 后重试。' : 'The VPN was stopped so non-app processes do not silently go direct. Grant root to this app in KernelSU / Magisk and retry.'}',
+          ),
+        );
+        return;
+      }
+    }
     final prefs = await preferences.sharedPreferencesCompleter.future;
     await prefs?.setBool('is_vpn_running', true);
 
@@ -240,6 +262,23 @@ extension GlobalStateTasks on GlobalState {
 
   Future<void> handleStop([bool includeVpnService = true]) async {
     startTime = null;
+    if (RootVpnRoute.enabledCached) {
+      // Remove the root route before the VPN TUN goes away.
+      final res = await RootVpnRoute.stopRoute();
+      if (!res.ok) {
+        final zh = Intl.getCurrentLocale().toLowerCase().startsWith('zh');
+        unawaited(
+          showMessage(
+            title: zh ? '非App进程路由清理失败' : 'Route cleanup failed',
+            message: TextSpan(
+              text:
+                  '${res.message}\n\n'
+                  '${zh ? '请在 KernelSU / Magisk 给本 App 授权 root 后重新打开再关闭一次，或重启手机清除路由。' : 'Grant root to this app in KernelSU / Magisk, then start and stop once more, or reboot to clear the route.'}',
+            ),
+          ),
+        );
+      }
+    }
     await clashCore.stopListener();
     if (!includeVpnService) {
       stopUpdateTasks();

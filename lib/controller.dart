@@ -10,6 +10,7 @@ import 'package:bett_box/enum/enum.dart';
 import 'package:bett_box/helper/helper.dart';
 
 import 'package:bett_box/plugins/app.dart';
+import 'package:bett_box/plugins/root_vpn_route.dart';
 import 'package:bett_box/plugins/service.dart' as vpn_service;
 import 'package:bett_box/providers/providers.dart';
 import 'package:bett_box/state.dart';
@@ -17,6 +18,7 @@ import 'package:bett_box/widgets/dialog.dart';
 import 'package:bett_box/widgets/input.dart';
 import 'package:collection/collection.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:intl/intl.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -260,6 +262,24 @@ class AppController {
 
   Future<void> _updateStatus(bool isStart) async {
     if (isStart) {
+      if (RootVpnRoute.enabledCached) {
+        // Non-app-via-VPN is on: starting requires root.
+        // The KernelSU/Magisk grant prompt appears here; without a
+        // grant we remind the user and do not start at all.
+        final root = await RootVpnRoute.checkRoot();
+        if (!root.ok) {
+          final zh = Intl.getCurrentLocale().toLowerCase().startsWith('zh');
+          await globalState.showMessage(
+            title: zh ? '需要 Root 权限' : 'Root permission required',
+            message: TextSpan(
+              text: zh
+                  ? '已开启「非App进程走代理」，但没有拿到 root 权限，代理未启动。\n\n请打开 KernelSU / Magisk，在超级用户列表中给「Bettbox Enhanced」授权 root，然后再点启动。\n\n${root.message}'
+                  : 'Non-app processes via VPN is on, but root was not granted, so the proxy did not start.\n\nOpen KernelSU / Magisk, grant root to "Bettbox Enhanced" in the superuser list, then tap start again.\n\n${root.message}',
+            ),
+          );
+          return;
+        }
+      }
       await _fastStart();
       if (globalState.isStart) {
         final mode = _ref.read(patchClashConfigProvider).mode;

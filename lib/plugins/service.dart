@@ -5,6 +5,7 @@ import 'package:bett_box/common/system.dart';
 import 'package:flutter/services.dart';
 
 import '../clash/lib.dart';
+import 'root_vpn_route.dart';
 
 typedef NativeEventCallback = Future<void> Function(
   String method,
@@ -63,6 +64,27 @@ class Service {
   }
 
   Future<bool?> stopVpn() => methodChannel.invokeMethod<bool>('stopVpn');
+
+  Future<RootRouteResult> rootCheck() async {
+    final res = await methodChannel.invokeMethod<Map<dynamic, dynamic>>(
+      'rootCheck',
+    );
+    return RootRouteResult.fromMap(res);
+  }
+
+  Future<RootRouteResult> rootVpnRouteStart() async {
+    final res = await methodChannel.invokeMethod<Map<dynamic, dynamic>>(
+      'rootVpnRouteStart',
+    );
+    return RootRouteResult.fromMap(res);
+  }
+
+  Future<RootRouteResult> rootVpnRouteStop() async {
+    final res = await methodChannel.invokeMethod<Map<dynamic, dynamic>>(
+      'rootVpnRouteStop',
+    );
+    return RootRouteResult.fromMap(res);
+  }
 
   Future<bool> isSmartStopped() async {
     return await methodChannel.invokeMethod<bool>('isSmartStopped') ?? false;

@@ -26,7 +26,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.appshub.bettbox"
+        applicationId = "io.github.hhhmb763collab.bettboxenhanced"
         minSdk = 24
         targetSdk = 36
         versionCode = flutter.versionCode
@@ -61,6 +61,10 @@ android {
         jniLibs {
             useLegacyPackaging = true
         }
+        resources {
+            // libxposed module metadata must survive packaging verbatim.
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
     }
 
     applicationVariants.all {
@@ -87,6 +91,8 @@ dependencies {
         exclude(group = "com.google.guava", module = "guava")
     }
     implementation("androidx.core:core-splashscreen:1.0.1")
+    // LSPosed module API (provided by the framework at runtime).
+    compileOnly("io.github.libxposed:api:102.0.0")
 }
 
 configurations.all {

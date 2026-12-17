@@ -7,6 +7,7 @@ import com.appshub.bettbox.ColdStart
 import com.appshub.bettbox.GlobalState
 import com.appshub.bettbox.RunState
 import com.appshub.bettbox.models.VpnOptions
+import com.appshub.bettbox.rootroute.RootVpnRoute
 import com.google.gson.Gson
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodCall
@@ -117,8 +118,24 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 VpnPlugin.setHighPriorityNotification(enabled)
                 result.success(true)
             }
+            // Non-app processes via VPN (Bettbox Enhanced). su can block
+            // on the KernelSU/Magisk grant prompt, so run off main thread.
+            "rootCheck" -> runRoot(result) { RootVpnRoute.checkRoot() }
+            "rootVpnRouteStart" -> runRoot(result) { RootVpnRoute.start() }
+            "rootVpnRouteStop" -> runRoot(result) { RootVpnRoute.stop() }
             else -> result.notImplemented()
         }
+    }
+
+    private fun runRoot(
+        result: MethodChannel.Result,
+        action: () -> RootVpnRoute.Result,
+    ) {
+        Thread {
+            val res = runCatching { action() }
+                .getOrElse { RootVpnRoute.Result(false, it.message ?: "root error") }
+            mainHandler.post { result.success(res.toMap()) }
+        }.apply { isDaemon = true }.start()
     }
 
     private fun handleStartVpn(call: MethodCall, result: MethodChannel.Result) {

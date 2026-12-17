@@ -1,6 +1,6 @@
 <div align="center">
 
-<h1>Bettbox</h1>
+<h1>Bettbox Enhanced</h1>
 
 <p><strong>Another Better Network Toolbox</strong> — 轻量高效的跨平台 Mihomo 网络分流与 DNS 调试工具</p>
 
@@ -37,6 +37,13 @@
 <img src="snapshots/home.jpg" alt="Bettbox 桌面端与移动端界面预览" width="100%" />
 
 </div>
+
+> **Bettbox Enhanced** 是基于 [appshubcc/Bettbox](https://github.com/appshubcc/Bettbox) 的安卓增强版（当前基于上游 v1.20.5-pre2，见 `.github/upstream-version.txt`），只构建安卓 arm64 发布版，版本号从 0.0.1 开始，更新检测指向本仓库。
+>
+> - **增强工具 → 非App进程走代理（Root）**：保留原 VPN，用 root 把 chroot Ubuntu 等非 App 进程的流量也路由进 VPN。点启动时检测 root，没授权会提醒去 KernelSU / Magisk 开启；不开启则完全走原来的 VPN，不检测 root。
+> - **LSPosed 隐藏 VPN（libxposed API 102）**：本 App 同时是 LSPosed 模块，勾选作用域后，作用域 App 检测不到 VPN 开启。
+>
+> 上游发布新版（含 pre）后会自动适配、云端构建并发布新版。
 
 <br />
 

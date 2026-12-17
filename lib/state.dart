@@ -10,6 +10,7 @@ import 'package:bett_box/common/theme.dart';
 import 'package:bett_box/enum/enum.dart';
 import 'package:bett_box/l10n/l10n.dart';
 import 'package:bett_box/plugins/app.dart';
+import 'package:bett_box/plugins/root_vpn_route.dart';
 import 'package:bett_box/plugins/service.dart';
 import 'package:bett_box/providers/providers.dart';
 import 'package:bett_box/providers/state.dart' as providers_state;
@@ -17,6 +18,7 @@ import 'package:bett_box/providers/state.dart' as providers_state;
 import 'package:bett_box/widgets/dialog.dart';
 import 'package:bett_box/widgets/sheet.dart';
 import 'package:flutter/foundation.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart' as flutter_riverpod;
@@ -256,6 +258,7 @@ class GlobalState {
           networkProps: defaultNetworkProps,
           appSetting: defaultAppSettingProps,
         );
+    await RootVpnRoute.load();
     final scriptProps = await config.scriptProps.externalize();
     if (scriptProps != config.scriptProps) {
       config = config.copyWith(scriptProps: scriptProps);

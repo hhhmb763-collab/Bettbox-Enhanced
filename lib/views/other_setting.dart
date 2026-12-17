@@ -2,12 +2,71 @@ import 'package:bett_box/common/common.dart';
 import 'package:bett_box/common/network_matcher.dart';
 import 'package:bett_box/enum/enum.dart';
 import 'package:bett_box/plugins/app.dart';
+import 'package:bett_box/plugins/root_vpn_route.dart';
 import 'package:bett_box/plugins/service.dart';
 import 'package:bett_box/providers/providers.dart';
 import 'package:bett_box/state.dart';
 import 'package:bett_box/widgets/widgets.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+/// Non-app processes via VPN toggle (Android only, Bettbox Enhanced).
+/// Off: upstream behaviour, root is never checked.
+/// On: starting checks root first and reminds the user to grant it;
+/// the original VPN starts as usual and root routes non-app uids
+/// (e.g. a chroot Ubuntu) into the same VPN TUN.
+class RootVpnRouteItem extends StatefulWidget {
+  const RootVpnRouteItem({super.key});
+
+  @override
+  State<RootVpnRouteItem> createState() => _RootVpnRouteItemState();
+}
+
+class _RootVpnRouteItemState extends State<RootVpnRouteItem> {
+  bool _enabled = RootVpnRoute.enabledCached;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    RootVpnRoute.enabled.then((value) {
+      if (mounted && value != _enabled) setState(() => _enabled = value);
+    });
+  }
+
+  Future<void> _setEnabled(bool value) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      // Toggling while running would leave the root route pointing
+      // at a VPN that is about to change, so stop first.
+      if (globalState.isStart) {
+        await globalState.appController.updateStatus(false);
+      }
+      await RootVpnRoute.setEnabled(value);
+      if (mounted) setState(() => _enabled = value);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    return ListItem.switchItem(
+      title: Text(zh ? '非App进程走代理（Root）' : 'Non-app processes via VPN (Root)'),
+      subtitle: Text(
+        zh
+            ? '保留原 VPN。用 root 把 chroot Ubuntu 等非 App 进程的流量也路由进 VPN，解决它们用不了代理的问题。点启动时会检测 root，没授权会提醒你去 KernelSU / Magisk 开启。不开启则完全走原来的 VPN，不检测 root。请关闭系统「私人 DNS」。'
+            : 'Keeps the original VPN. Root routes non-app processes such as a chroot Ubuntu into the VPN too. Starting checks root and reminds you to grant it in KernelSU / Magisk. Off means plain upstream VPN with no root check. Turn off system Private DNS.',
+      ),
+      delegate: SwitchDelegate(
+        value: _enabled,
+        onChanged: _busy ? (_) {} : _setEnabled,
+      ),
+    );
+  }
+}
 
 class SmartAutoStopSection extends ConsumerWidget {
   const SmartAutoStopSection({super.key});
@@ -737,6 +796,7 @@ class _OtherSettingViewState extends State<OtherSettingView>
   @override
   Widget build(BuildContext context) {
     final items = [
+      if (system.isAndroid) const RootVpnRouteItem(),
       const SmartAutoStopSection(),
       if (system.isAndroid) const DozeSuspendItem(),
       if (system.isAndroid) const QuickResponseItem(),

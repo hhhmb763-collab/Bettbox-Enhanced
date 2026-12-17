@@ -5,11 +5,11 @@ class AppIdentity {
   static const isDev = _useDevIdentity;
   static const isStandard = _useStandardBuild;
 
-  static const productName = 'Bettbox';
+  static const productName = 'Bettbox Enhanced';
   static const devSuffix = 'Dev';
-  static const packageId = 'com.appshub.bettbox';
+  static const packageId = 'io.github.hhhmb763collab.bettboxenhanced';
 
-  static const compactName = isDev ? '$productName$devSuffix' : productName;
+  static const compactName = isDev ? 'BettboxEnhanced$devSuffix' : 'BettboxEnhanced';
   static const displayName = isDev ? '$productName Dev' : productName;
   static const mainExecutableName = productName;
   static const coreExecutableName = '${compactName}Core';
