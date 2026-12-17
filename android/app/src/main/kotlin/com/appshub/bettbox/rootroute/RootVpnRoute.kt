@@ -151,17 +151,20 @@ object RootVpnRoute {
         # Discover Android's VPN routing table: the table whose
         # default route goes via the TUN, else the table Android
         # already uses for app uidranges into the VPN.
+        # Android names the VPN table after the TUN device itself,
+        # but the table may lag the interface by a moment on first
+        # start, so wait for its default route instead of guessing
+        # another table (a wrong table silently routes direct).
         TABLE=""
-        # Android names the VPN table after the TUN device itself.
-        if ip route show table "${'$'}TUN" 2>/dev/null | grep -q "dev ${'$'}TUN"; then
-          TABLE=${'$'}TUN
-        fi
-        if [ -z "${'$'}TABLE" ]; then
-          TABLE=${'$'}(ip route show table all 2>/dev/null | grep -E "^default .* dev ${'$'}TUN( |${'$'})" | grep -oE 'table [^ ]+' | awk '{print ${'$'}2}' | head -n 1)
-        fi
-        if [ -z "${'$'}TABLE" ]; then
-          TABLE=${'$'}(ip rule show 2>/dev/null | grep -E 'uidrange' | grep -oE 'lookup [^ ]+' | awk '{print ${'$'}2}' | head -n 1)
-        fi
+        i=0
+        while [ ${'$'}i -lt 25 ]; do
+          if ip route show table "${'$'}TUN" 2>/dev/null | grep -qE "^default .* dev ${'$'}TUN( |${'$'})"; then
+            TABLE=${'$'}TUN
+            break
+          fi
+          i=${'$'}((i+1))
+          sleep 0.2
+        done
         if [ -z "${'$'}TABLE" ]; then
           TABLE=$FALLBACK_TABLE
           ip route add default dev "${'$'}TUN" table ${'$'}TABLE || exit 22
