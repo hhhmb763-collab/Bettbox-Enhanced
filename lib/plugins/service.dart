@@ -94,6 +94,13 @@ class Service {
     return RootRouteResult.fromMap(res);
   }
 
+  Future<RootRouteResult> rootVpnRouteCleanupStale() async {
+    final res = await methodChannel.invokeMethod<Map<dynamic, dynamic>>(
+      'rootVpnRouteCleanupStale',
+    );
+    return RootRouteResult.fromMap(res);
+  }
+
   Future<bool> isSmartStopped() async {
     return await methodChannel.invokeMethod<bool>('isSmartStopped') ?? false;
   }

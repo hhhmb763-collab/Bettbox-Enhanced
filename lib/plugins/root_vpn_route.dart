@@ -120,6 +120,17 @@ class RootVpnRoute {
     return result;
   }
 
+  /// On app open: if the app was killed without a normal stop, the
+  /// kernel rule outlives the TUN. Remove that stale rule; keep it
+  /// while the VPN is still running.
+  static Future<void> cleanupStaleRoute() async {
+    if (!enabledCached) return;
+    final res = await service?.rootVpnRouteCleanupStale();
+    if (res != null && res.message.contains('stale rule removed')) {
+      log('检测到非正常停止残留规则，已自动清理');
+    }
+  }
+
   /// Removes the root routing rule.
   static Future<RootRouteResult> stopRoute() async {
     log('移除非App进程路由规则…');

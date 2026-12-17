@@ -126,6 +126,7 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             "rootCheck" -> runRoot(result) { RootVpnRoute.checkRoot() }
             "rootVpnRouteStart" -> runRoot(result) { RootVpnRoute.start() }
             "rootVpnRouteStop" -> runRoot(result) { RootVpnRoute.stop() }
+            "rootVpnRouteCleanupStale" -> runRoot(result) { RootVpnRoute.cleanupStale() }
             "rootAutoLaunchSet" -> runRoot(result) {
                 RootAutoLaunch.setEnabled(
                     appContext,

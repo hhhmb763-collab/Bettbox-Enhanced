@@ -58,6 +58,29 @@ object RootVpnRoute {
         return Result(true, res.second.trim().ifEmpty { "route added" })
     }
 
+    /**
+     * If the app was killed without a normal stop, the kernel rule
+     * survives while the TUN is gone. Remove it then; if the VPN is
+     * still running (UI was only swiped away), keep the rule.
+     */
+    fun cleanupStale(): Result {
+        val cleanup = cleanupScript().replace("echo cleaned", "echo stale rule removed")
+        val script = """
+            if ip -o addr show 2>/dev/null | grep -qw '$VPN_IPV4'; then
+              echo "vpn running, keep rule"
+              exit 0
+            fi
+            if ip rule show 2>/dev/null | grep -q "uidrange $UID_RANGE"; then
+              $cleanup
+            else
+              echo "no stale rule"
+            fi
+        """.trimIndent()
+        val res = runSuScript(script, timeoutSec = 20)
+            ?: return Result(false, "su not found or timed out")
+        return Result(res.first == 0, res.second.trim())
+    }
+
     fun stop(): Result {
         val res = runSuScript(cleanupScript(), timeoutSec = 20)
             ?: return Result(false, "su not found or timed out")

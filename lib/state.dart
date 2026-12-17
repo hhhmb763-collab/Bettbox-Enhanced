@@ -259,6 +259,7 @@ class GlobalState {
           appSetting: defaultAppSettingProps,
         );
     await RootVpnRoute.load();
+    unawaited(RootVpnRoute.cleanupStaleRoute());
     final scriptProps = await config.scriptProps.externalize();
     if (scriptProps != config.scriptProps) {
       config = config.copyWith(scriptProps: scriptProps);
