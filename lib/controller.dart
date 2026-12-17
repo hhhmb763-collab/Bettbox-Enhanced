@@ -262,7 +262,9 @@ class AppController {
 
   Future<void> _updateStatus(bool isStart) async {
     if (isStart) {
-      if (RootVpnRoute.enabledCached) {
+      final rootRouteEnabled = await RootVpnRoute.enabled;
+      RootVpnRoute.log('点击启动，非App进程开关=${rootRouteEnabled ? '开' : '关'}');
+      if (rootRouteEnabled) {
         // Non-app-via-VPN is on: starting requires root.
         // The KernelSU/Magisk grant prompt appears here; without a
         // grant we remind the user and do not start at all.

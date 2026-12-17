@@ -1,6 +1,7 @@
 import 'package:bett_box/common/preferences.dart';
 import 'package:bett_box/common/system.dart';
 import 'package:bett_box/plugins/service.dart';
+import 'package:flutter/foundation.dart';
 
 /// "Non-app processes via VPN" (Android only, Bettbox Enhanced).
 ///
@@ -13,12 +14,24 @@ import 'package:bett_box/plugins/service.dart';
 /// is involved; the VPN and core stay exactly as upstream.
 ///
 /// When off, nothing here runs: no root check, no routing rule.
+///
+/// This feature has its own log (separate from the core log) so the
+/// user can see exactly what happened: toggle changes, root check,
+/// route add/remove and the root script output. It can be copied
+/// or exported from Enhanced tools.
 class RootVpnRoute {
   RootVpnRoute._();
 
   static const _enabledKey = 'root_non_app_vpn_route_enabled';
+  static const _logsKey = 'root_non_app_vpn_route_logs';
+  static const _maxLogs = 300;
 
   static bool _enabled = false;
+  static final List<String> _logs = [];
+  static bool _logsLoaded = false;
+
+  /// Bumped on every new log line so the log page can refresh.
+  static final ValueNotifier<int> logRevision = ValueNotifier(0);
 
   static bool get enabledCached => system.isAndroid && _enabled;
 
@@ -31,34 +44,91 @@ class RootVpnRoute {
     if (!system.isAndroid) return;
     final prefs = await preferences.sharedPreferencesCompleter.future;
     _enabled = prefs?.getBool(_enabledKey) ?? false;
+    if (!_logsLoaded) {
+      _logsLoaded = true;
+      _logs
+        ..clear()
+        ..addAll(prefs?.getStringList(_logsKey) ?? const []);
+    }
   }
 
   static Future<void> setEnabled(bool value) async {
     _enabled = value;
     final prefs = await preferences.sharedPreferencesCompleter.future;
     await prefs?.setBool(_enabledKey, value);
+    log('开关${value ? '打开' : '关闭'}');
   }
+
+  // ---------------------------------------------------------------- log
+
+  static List<String> get logs => List.unmodifiable(_logs);
+
+  static String get exportText => _logs.isEmpty
+      ? '（暂无日志）'
+      : _logs.join('\n');
+
+  static void log(String message) {
+    final now = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    final stamp =
+        '${now.year}-${two(now.month)}-${two(now.day)} '
+        '${two(now.hour)}:${two(now.minute)}:${two(now.second)}';
+    for (final line in message.split('\n')) {
+      if (line.trim().isEmpty) continue;
+      _logs.add('[$stamp] $line');
+    }
+    if (_logs.length > _maxLogs) {
+      _logs.removeRange(0, _logs.length - _maxLogs);
+    }
+    logRevision.value++;
+    _persistLogs();
+  }
+
+  static Future<void> _persistLogs() async {
+    final prefs = await preferences.sharedPreferencesCompleter.future;
+    await prefs?.setStringList(_logsKey, List.of(_logs));
+  }
+
+  static Future<void> clearLogs() async {
+    _logs.clear();
+    logRevision.value++;
+    await _persistLogs();
+  }
+
+  // -------------------------------------------------------------- actions
 
   /// Asks for root (KernelSU/Magisk prompt may appear). Only call
   /// when the user starts the proxy with the toggle on.
   static Future<RootRouteResult> checkRoot() async {
+    log('启动检测 root…');
     final res = await service?.rootCheck();
-    return res ??
+    final result =
+        res ??
         const RootRouteResult(ok: false, message: 'root check unavailable');
+    log('root 检测${result.ok ? '通过' : '失败'}: ${result.message}');
+    return result;
   }
 
   /// Adds the root routing rule into the running VPN TUN.
   static Future<RootRouteResult> startRoute() async {
+    log('VPN 已启动，添加非App进程路由规则…');
     final res = await service?.rootVpnRouteStart();
-    return res ??
+    final result =
+        res ??
         const RootRouteResult(ok: false, message: 'root route unavailable');
+    log('添加路由${result.ok ? '成功' : '失败'}:\n${result.message}');
+    return result;
   }
 
   /// Removes the root routing rule.
   static Future<RootRouteResult> stopRoute() async {
+    log('移除非App进程路由规则…');
     final res = await service?.rootVpnRouteStop();
-    return res ??
+    final result =
+        res ??
         const RootRouteResult(ok: false, message: 'root route unavailable');
+    log('移除路由${result.ok ? '成功' : '失败'}: ${result.message}');
+    return result;
   }
 }
 

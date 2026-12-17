@@ -151,9 +151,16 @@ object RootVpnRoute {
         # Discover Android's VPN routing table: the table whose
         # default route goes via the TUN, else the table Android
         # already uses for app uidranges into the VPN.
-        TABLE=${'$'}(ip route show table all 2>/dev/null | grep -E "^default .* dev ${'$'}TUN( |${'$'})" | grep -oE 'table [0-9]+' | awk '{print ${'$'}2}' | head -n 1)
+        TABLE=""
+        # Android names the VPN table after the TUN device itself.
+        if ip route show table "${'$'}TUN" 2>/dev/null | grep -q "dev ${'$'}TUN"; then
+          TABLE=${'$'}TUN
+        fi
         if [ -z "${'$'}TABLE" ]; then
-          TABLE=${'$'}(ip rule show 2>/dev/null | grep -E 'uidrange' | grep -oE 'lookup [0-9]+' | awk '{print ${'$'}2}' | head -n 1)
+          TABLE=${'$'}(ip route show table all 2>/dev/null | grep -E "^default .* dev ${'$'}TUN( |${'$'})" | grep -oE 'table [^ ]+' | awk '{print ${'$'}2}' | head -n 1)
+        fi
+        if [ -z "${'$'}TABLE" ]; then
+          TABLE=${'$'}(ip rule show 2>/dev/null | grep -E 'uidrange' | grep -oE 'lookup [^ ]+' | awk '{print ${'$'}2}' | head -n 1)
         fi
         if [ -z "${'$'}TABLE" ]; then
           TABLE=$FALLBACK_TABLE
@@ -166,6 +173,8 @@ object RootVpnRoute {
         ip rule add priority $PRIORITY uidrange $UID_RANGE lookup "${'$'}TABLE" || exit 23
         ip rule show | grep -E "uidrange $UID_RANGE" || exit 24
         echo "ipv4 uidrange $UID_RANGE -> table ${'$'}TABLE via ${'$'}TUN"
+        echo "verify: ${'$'}(ip route get 8.8.8.8 uid 0 2>&1 | head -n 1)"
+        ip route get 8.8.8.8 uid 0 2>/dev/null | grep -q "dev ${'$'}TUN" || { echo "verify failed: uid 0 not routed via ${'$'}TUN"; exit 25; }
 
         # IPv6 only when the VPN TUN really carries IPv6.
         if ip -6 -o addr show dev "${'$'}TUN" 2>/dev/null | grep -qi '$VPN_IPV6'; then

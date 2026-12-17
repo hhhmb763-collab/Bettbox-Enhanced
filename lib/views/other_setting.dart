@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:bett_box/common/common.dart';
 import 'package:bett_box/common/network_matcher.dart';
 import 'package:bett_box/enum/enum.dart';
@@ -7,6 +10,7 @@ import 'package:bett_box/plugins/service.dart';
 import 'package:bett_box/providers/providers.dart';
 import 'package:bett_box/state.dart';
 import 'package:bett_box/widgets/widgets.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -63,6 +67,101 @@ class _RootVpnRouteItemState extends State<RootVpnRouteItem> {
       delegate: SwitchDelegate(
         value: _enabled,
         onChanged: _busy ? (_) {} : _setEnabled,
+      ),
+    );
+  }
+}
+
+/// Separate log for the non-app-via-VPN feature (not the core log):
+/// toggle changes, root check, route add/remove and script output.
+/// Copyable and exportable so failures can be diagnosed.
+class RootVpnRouteLogItem extends StatelessWidget {
+  const RootVpnRouteLogItem({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    return ListItem(
+      title: Text(zh ? '非App进程日志' : 'Non-app processes log'),
+      subtitle: Text(
+        zh
+            ? '单独记录这个功能的开关、root 检测和路由添加结果，不和核心日志混在一起，可复制导出排查问题。'
+            : 'Separate log for this feature only: toggle, root check and routing results. Copy or export to diagnose.',
+      ),
+      onTap: () {
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => const RootVpnRouteLogPage(),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class RootVpnRouteLogPage extends StatelessWidget {
+  const RootVpnRouteLogPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(zh ? '非App进程日志' : 'Non-app processes log'),
+        actions: [
+          IconButton(
+            tooltip: zh ? '复制全部' : 'Copy all',
+            icon: const Icon(Icons.copy),
+            onPressed: () async {
+              await Clipboard.setData(
+                ClipboardData(text: RootVpnRoute.exportText),
+              );
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(zh ? '日志已复制' : 'Log copied')),
+                );
+              }
+            },
+          ),
+          IconButton(
+            tooltip: zh ? '导出日志' : 'Export log',
+            icon: const Icon(Icons.file_download),
+            onPressed: () async {
+              final now = DateTime.now();
+              String two(int v) => v.toString().padLeft(2, '0');
+              final name =
+                  'bettbox-enhanced-nonapp-log-'
+                  '${now.year}${two(now.month)}${two(now.day)}-'
+                  '${two(now.hour)}${two(now.minute)}${two(now.second)}.txt';
+              await picker.saveFile(
+                name,
+                Uint8List.fromList(utf8.encode(RootVpnRoute.exportText)),
+              );
+            },
+          ),
+          IconButton(
+            tooltip: zh ? '清空' : 'Clear',
+            icon: const Icon(Icons.delete_outline),
+            onPressed: () => RootVpnRoute.clearLogs(),
+          ),
+        ],
+      ),
+      body: ValueListenableBuilder<int>(
+        valueListenable: RootVpnRoute.logRevision,
+        builder: (context, _, _) {
+          final logs = RootVpnRoute.logs;
+          if (logs.isEmpty) {
+            return Center(child: Text(zh ? '暂无日志' : 'No log yet'));
+          }
+          return ListView.builder(
+            padding: const EdgeInsets.all(12),
+            itemCount: logs.length,
+            itemBuilder: (context, index) => SelectableText(
+              logs[index],
+              style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+            ),
+          );
+        },
       ),
     );
   }
@@ -797,6 +896,7 @@ class _OtherSettingViewState extends State<OtherSettingView>
   Widget build(BuildContext context) {
     final items = [
       if (system.isAndroid) const RootVpnRouteItem(),
+      if (system.isAndroid) const RootVpnRouteLogItem(),
       const SmartAutoStopSection(),
       if (system.isAndroid) const DozeSuspendItem(),
       if (system.isAndroid) const QuickResponseItem(),

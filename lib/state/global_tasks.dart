@@ -207,7 +207,7 @@ extension GlobalStateTasks on GlobalState {
     if (includeVpnService) {
       await service?.startVpn();
     }
-    if (RootVpnRoute.enabledCached) {
+    if (await RootVpnRoute.enabled) {
       // Original VPN is up (or coming up); root adds a policy route
       // so non-app uids (chroot etc.) enter the same VPN TUN.
       final res = await RootVpnRoute.startRoute();
@@ -262,7 +262,7 @@ extension GlobalStateTasks on GlobalState {
 
   Future<void> handleStop([bool includeVpnService = true]) async {
     startTime = null;
-    if (RootVpnRoute.enabledCached) {
+    if (await RootVpnRoute.enabled) {
       // Remove the root route before the VPN TUN goes away.
       final res = await RootVpnRoute.stopRoute();
       if (!res.ok) {
