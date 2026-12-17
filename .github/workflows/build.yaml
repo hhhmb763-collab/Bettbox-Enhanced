@@ -27,6 +27,60 @@ jobs:
           submodules: recursive
           fetch-depth: 1
 
+      # Tool/download caches: next builds reuse these instead of
+      # re-downloading NDK, Rust, pub/Gradle/Go deps and rule assets.
+      - name: Cache Android NDK
+        uses: actions/cache@v4
+        with:
+          path: /usr/local/lib/android/sdk/ndk/28.2.13676358
+          key: android-ndk-28.2.13676358-${{ runner.os }}
+
+      - name: Cache Rust toolchain and crates
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.rustup/toolchains
+            ~/.rustup/update-hashes
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: rust-stable-aarch64-android-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            rust-stable-aarch64-android-${{ runner.os }}-
+
+      - name: Cache Pub packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock') }}
+          restore-keys: |
+            pub-${{ runner.os }}-
+
+      - name: Cache Gradle distribution and dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      - name: Cache Go build cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-${{ hashFiles('core/go.sum') }}
+          restore-keys: |
+            go-build-${{ runner.os }}-
+
+      - name: Cache downloaded rule assets
+        uses: actions/cache@v4
+        with:
+          path: assets/data
+          key: rule-assets-${{ hashFiles('setup.dart') }}
+          restore-keys: |
+            rule-assets-
+
       - name: Setup Rust (Android arm64)
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -98,7 +152,7 @@ jobs:
         with:
           channel: 'stable'
           cache: true
-          cache-key: flutter-android-arm64-${{ hashFiles('**/pubspec.lock') }}
+          cache-key: flutter-stable-android-arm64
           flutter-version-file: '.fvmrc'
 
       - name: Clear Pub Cache Credentials
