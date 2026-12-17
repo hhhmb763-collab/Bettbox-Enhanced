@@ -11,7 +11,10 @@ import java.util.concurrent.TimeUnit
  * Android's VpnService only captures app uids (>= 10000), so a chroot
  * Ubuntu or other non-app process (root/system/shell uids) bypasses
  * the VPN and cannot use the proxy. With root we add one policy
- * routing rule: uidrange 0-9999 lookup <VPN table>, so those
+ * routing rule: iif lo uidrange 0-9999 lookup <VPN table>, so those
+ * (iif lo = locally generated only; hotspot/tethering forwarded
+ * packets enter via the AP interface and must not be pulled into
+ * the VPN, otherwise tethered devices lose internet)
  * processes enter the same VPN TUN as apps. The VPN, TUN and core
  * are unchanged; this app's own uid is an app uid and is not in the
  * range, so core outbound traffic cannot loop.
@@ -177,11 +180,11 @@ object RootVpnRoute {
           echo "vpn table=${'$'}TABLE"
         fi
 
-        ip rule add priority $PRIORITY uidrange $UID_RANGE lookup "${'$'}TABLE" || exit 23
+        ip rule add priority $PRIORITY iif lo uidrange $UID_RANGE lookup "${'$'}TABLE" || exit 23
         ip rule show | grep -E "uidrange $UID_RANGE" || exit 24
         echo "ipv4 uidrange $UID_RANGE -> table ${'$'}TABLE via ${'$'}TUN"
-        echo "verify: ${'$'}(ip route get 8.8.8.8 uid 0 2>&1 | head -n 1)"
-        ip route get 8.8.8.8 uid 0 2>/dev/null | grep -q "dev ${'$'}TUN" || { echo "verify failed: uid 0 not routed via ${'$'}TUN"; exit 25; }
+        echo "verify: ${'$'}(ip route get 8.8.8.8 iif lo uid 0 2>&1 | head -n 1)"
+        ip route get 8.8.8.8 iif lo uid 0 2>/dev/null | grep -q "dev ${'$'}TUN" || { echo "verify failed: uid 0 not routed via ${'$'}TUN"; exit 25; }
 
         # IPv6 only when the VPN TUN really carries IPv6.
         if ip -6 -o addr show dev "${'$'}TUN" 2>/dev/null | grep -qi '$VPN_IPV6'; then
@@ -190,7 +193,7 @@ object RootVpnRoute {
             TABLE6=$FALLBACK_TABLE
             ip -6 route add default dev "${'$'}TUN" table ${'$'}TABLE6 2>/dev/null
           fi
-          if ip -6 rule add priority $PRIORITY uidrange $UID_RANGE lookup "${'$'}TABLE6" 2>/dev/null; then
+          if ip -6 rule add priority $PRIORITY iif lo uidrange $UID_RANGE lookup "${'$'}TABLE6" 2>/dev/null; then
             echo "ipv6 uidrange $UID_RANGE -> table ${'$'}TABLE6 via ${'$'}TUN"
           else
             echo "warn: ipv6 rule failed, ipv6 non-app traffic may go direct"
