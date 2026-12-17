@@ -1,5 +1,9 @@
 package io.github.hhhmb763collab.bettboxenhanced.xposed;
 
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.util.Log;
 
 import io.github.libxposed.api.XposedInterface;
@@ -15,6 +19,8 @@ import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.WeakHashMap;
 
 /**
  * LSPosed module (libxposed API 102) bundled in Bettbox Enhanced.
@@ -63,7 +69,9 @@ public class HideVpnModule extends XposedModule {
         installNetworkInfoHooks(cl);
         installLinkPropertiesHooks(cl);
         installConnectivityHooks(cl);
+        installCallbackHooks(cl);
         installNetworkInterfaceHooks();
+        installSettingsHooks(cl);
         log(Log.INFO, TAG, "hide-vpn hooks in " + pkg + " count=" + installedHooks);
     }
 
@@ -93,6 +101,7 @@ public class HideVpnModule extends XposedModule {
             for (int i = 0; i < kept.size(); i++) out[i] = kept.get(i);
             return out;
         });
+        tryHook(cl, "android.net.NetworkCapabilities", "getUnderlyingNetworks", chain -> null);
         tryHook(cl, "android.net.NetworkCapabilities", "toString", chain -> {
             Object result = chain.proceed();
             if (result instanceof String) {
@@ -123,6 +132,8 @@ public class HideVpnModule extends XposedModule {
             }
             Field ownerF = findField(nc.getClass(), "mOwnerUid");
             if (ownerF != null) ownerF.setInt(nc, -1);
+            Field underlyingF = findField(nc.getClass(), "mUnderlyingNetworks");
+            if (underlyingF != null) underlyingF.set(nc, null);
         } catch (Throwable ignored) {
             // Getter hooks still cover the common checks.
         }
@@ -193,8 +204,35 @@ public class HideVpnModule extends XposedModule {
             Field ifF = findField(lp.getClass(), "mInterfaceName");
             if (ifF == null) return;
             Object name = ifF.get(lp);
-            if (name instanceof String && isVpnInterface((String) name)) {
-                ifF.set(lp, "wlan0");
+            if (!(name instanceof String) || !isVpnInterface((String) name)) return;
+            ifF.set(lp, "wlan0");
+            Field mtuF = findField(lp.getClass(), "mMtu");
+            if (mtuF != null) mtuF.setInt(lp, 1500);
+            // Drop VPN link addresses (198.51.100.x / fdfe:dcba:...) and
+            // routes bound to the VPN interface.
+            Field addrF = findField(lp.getClass(), "mLinkAddresses");
+            if (addrF != null && addrF.get(lp) instanceof List) {
+                List<Object> kept = new ArrayList<>();
+                for (Object la : (List<?>) addrF.get(lp)) {
+                    String text = String.valueOf(la);
+                    if (!text.contains("198.51.100.") && !text.contains("fdfe:dcba")) {
+                        kept.add(la);
+                    }
+                }
+                addrF.set(lp, kept);
+            }
+            Field routesF = findField(lp.getClass(), "mRoutes");
+            if (routesF != null && routesF.get(lp) instanceof List) {
+                List<Object> kept = new ArrayList<>();
+                for (Object route : (List<?>) routesF.get(lp)) {
+                    String text = String.valueOf(route).toLowerCase(Locale.ROOT);
+                    boolean vpnRoute = false;
+                    for (String prefix : VPN_IF_PREFIXES) {
+                        if (text.contains(prefix)) { vpnRoute = true; break; }
+                    }
+                    if (!vpnRoute) kept.add(route);
+                }
+                routesF.set(lp, kept);
             }
         } catch (Throwable ignored) {
         }
@@ -230,6 +268,105 @@ public class HideVpnModule extends XposedModule {
         });
     }
 
+    // ------------------------------------------------------- network callbacks
+
+    private final Map<Object, Object> callbackWrappers = new WeakHashMap<>();
+
+    /** Wrap app NetworkCallbacks so capabilities/link properties pushed
+     *  by the system are sanitized before the app sees them. */
+    private void installCallbackHooks(ClassLoader cl) {
+        for (String method : new String[]{
+                "registerNetworkCallback", "registerDefaultNetworkCallback"}) {
+            tryHook(cl, "android.net.ConnectivityManager", method, chain -> {
+                List<Object> args = new ArrayList<>(chain.getArgs());
+                for (int i = 0; i < args.size(); i++) {
+                    Object arg = args.get(i);
+                    if (arg instanceof ConnectivityManager.NetworkCallback
+                            && !(arg instanceof SanitizingCallback)) {
+                        Object wrapper = callbackWrappers.get(arg);
+                        if (wrapper == null) {
+                            wrapper = new SanitizingCallback(
+                                    (ConnectivityManager.NetworkCallback) arg);
+                            callbackWrappers.put(arg, wrapper);
+                        }
+                        args.set(i, wrapper);
+                    }
+                }
+                return chain.proceed(args.toArray());
+            });
+        }
+        tryHook(cl, "android.net.ConnectivityManager", "unregisterNetworkCallback",
+                chain -> {
+                    List<Object> args = new ArrayList<>(chain.getArgs());
+                    for (int i = 0; i < args.size(); i++) {
+                        Object wrapper = callbackWrappers.get(args.get(i));
+                        if (wrapper != null) args.set(i, wrapper);
+                    }
+                    return chain.proceed(args.toArray());
+                });
+    }
+
+    private static final class SanitizingCallback
+            extends ConnectivityManager.NetworkCallback {
+        private final ConnectivityManager.NetworkCallback delegate;
+
+        SanitizingCallback(ConnectivityManager.NetworkCallback delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override public void onAvailable(Network network) {
+            delegate.onAvailable(network);
+        }
+
+        @Override public void onLosing(Network network, int maxMsToLive) {
+            delegate.onLosing(network, maxMsToLive);
+        }
+
+        @Override public void onLost(Network network) {
+            delegate.onLost(network);
+        }
+
+        @Override public void onUnavailable() {
+            delegate.onUnavailable();
+        }
+
+        @Override
+        public void onCapabilitiesChanged(Network network, NetworkCapabilities nc) {
+            sanitizeCapabilities(nc);
+            delegate.onCapabilitiesChanged(network, nc);
+        }
+
+        @Override
+        public void onLinkPropertiesChanged(Network network, LinkProperties lp) {
+            sanitizeLinkProperties(lp);
+            delegate.onLinkPropertiesChanged(network, lp);
+        }
+
+        @Override
+        public void onBlockedStatusChanged(Network network, boolean blocked) {
+            delegate.onBlockedStatusChanged(network, blocked);
+        }
+    }
+
+    // ------------------------------------------------------------- settings
+
+    /** Settings keys that name the always-on VPN app/package. */
+    private void installSettingsHooks(ClassLoader cl) {
+        for (String cls : new String[]{
+                "android.provider.Settings$Secure",
+                "android.provider.Settings$Global",
+                "android.provider.Settings$System"}) {
+            tryHook(cl, cls, "getString", chain -> {
+                Object key = chain.getArgs().size() > 1 ? chain.getArg(1) : null;
+                if (key instanceof String
+                        && ((String) key).toLowerCase(Locale.ROOT).contains("vpn")) {
+                    return null;
+                }
+                return chain.proceed();
+            });
+        }
+    }
+
     // ---------------------------------------------------- network interfaces
 
     private void installNetworkInterfaceHooks() {
@@ -262,6 +399,23 @@ public class HideVpnModule extends XposedModule {
                             && isVpnInterface((String) chain.getArg(0))
                             ? null : chain.proceed());
             installedHooks++;
+
+            for (String name : new String[]{"getByIndex", "getByInetAddress"}) {
+                for (Method m : NetworkInterface.class.getMethods()) {
+                    if (!m.getName().equals(name)) continue;
+                    hook(m)
+                            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .setId("bettbox.hidevpn." + name)
+                            .intercept(chain -> {
+                                Object result = chain.proceed();
+                                return result instanceof NetworkInterface
+                                        && isVpnInterface(
+                                                ((NetworkInterface) result).getName())
+                                        ? null : result;
+                            });
+                    installedHooks++;
+                }
+            }
         } catch (Throwable t) {
             log(Log.WARN, TAG, "NetworkInterface hooks failed", t);
         }
