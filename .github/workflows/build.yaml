@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 env:
-  GRADLE_OPTS: -Dorg.gradle.vfs.watch=false
+  GRADLE_OPTS: -Dorg.gradle.vfs.watch=false -Dorg.gradle.parallel=true -Dorg.gradle.caching=true
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   SENTRY_BACKEND: none
 
@@ -30,13 +30,15 @@ jobs:
       # Tool/download caches: next builds reuse these instead of
       # re-downloading NDK, Rust, pub/Gradle/Go deps and rule assets.
       - name: Cache Android NDK
-        uses: actions/cache@v4
+        id: cache-android-ndk
+        uses: actions/cache/restore@v4
         with:
           path: /usr/local/lib/android/sdk/ndk/28.2.13676358
           key: android-ndk-28.2.13676358-${{ runner.os }}
 
       - name: Cache Rust toolchain and crates
-        uses: actions/cache@v4
+        id: cache-rust-toolchain-and-crates
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.rustup/toolchains
@@ -48,7 +50,8 @@ jobs:
             rust-stable-aarch64-android-${{ runner.os }}-
 
       - name: Cache Pub packages
-        uses: actions/cache@v4
+        id: cache-pub-packages
+        uses: actions/cache/restore@v4
         with:
           path: ~/.pub-cache
           key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock') }}
@@ -56,7 +59,8 @@ jobs:
             pub-${{ runner.os }}-
 
       - name: Cache Gradle distribution and dependencies
-        uses: actions/cache@v4
+        id: cache-gradle-distribution-and-dependencies
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.gradle/caches/modules-2
@@ -66,7 +70,8 @@ jobs:
             gradle-${{ runner.os }}-
 
       - name: Cache Go build cache
-        uses: actions/cache@v4
+        id: cache-go-build-cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/go-build
           key: go-build-${{ runner.os }}-${{ hashFiles('core/go.sum') }}
@@ -74,7 +79,8 @@ jobs:
             go-build-${{ runner.os }}-
 
       - name: Cache downloaded rule assets
-        uses: actions/cache@v4
+        id: cache-downloaded-rule-assets
+        uses: actions/cache/restore@v4
         with:
           path: assets/data
           key: rule-assets-${{ hashFiles('setup.dart') }}
@@ -143,7 +149,7 @@ jobs:
         shell: bash
         run: |
           NDK_VERSION="28.2.13676358"
-          yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${NDK_VERSION}" >/dev/null 2>&1 || true
+          [ -d "${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}" ] || yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${NDK_VERSION}" >/dev/null 2>&1 || true
           echo "ANDROID_NDK=${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
 
       - name: Setup Golang
@@ -188,6 +194,58 @@ jobs:
           unzip -l "$APK" | grep -E 'META-INF/xposed/(module.prop|java_init.list|scope.list)'
           # arm64 native libs only.
           unzip -l "$APK" | grep 'lib/' | awk '{print $4}' | cut -d/ -f2 | sort -u
+
+
+      # Caches are saved only from main: tag-scoped caches cannot be
+      # restored by the next version tag, saving there only wastes time.
+      - name: Save cache android ndk
+        if: github.ref == 'refs/heads/main' && steps.cache-android-ndk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /usr/local/lib/android/sdk/ndk/28.2.13676358
+          key: android-ndk-28.2.13676358-${{ runner.os }}
+
+      - name: Save cache rust toolchain and crates
+        if: github.ref == 'refs/heads/main' && steps.cache-rust-toolchain-and-crates.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.rustup/toolchains
+            ~/.rustup/update-hashes
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: rust-stable-aarch64-android-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Save cache pub packages
+        if: github.ref == 'refs/heads/main' && steps.cache-pub-packages.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock') }}
+
+      - name: Save cache gradle distribution and dependencies
+        if: github.ref == 'refs/heads/main' && steps.cache-gradle-distribution-and-dependencies.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+
+      - name: Save cache go build cache
+        if: github.ref == 'refs/heads/main' && steps.cache-go-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-${{ hashFiles('core/go.sum') }}
+
+      - name: Save cache downloaded rule assets
+        if: github.ref == 'refs/heads/main' && steps.cache-downloaded-rule-assets.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: assets/data
+          key: rule-assets-${{ hashFiles('setup.dart') }}
+
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v7
