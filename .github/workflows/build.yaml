@@ -127,6 +127,8 @@ jobs:
               // Google mirror first: plugins.gradle.org redirects to Maven
               // Central, which rate-limits (429) GitHub runners.
               settings.pluginManagement.repositories.maven { url = mirror }
+              settings.pluginManagement.repositories.gradlePluginPortal()
+              settings.pluginManagement.repositories.google()
               settings.dependencyResolutionManagement.repositories.maven { url = mirror }
               redirect(settings.pluginManagement.repositories)
               redirect(settings.dependencyResolutionManagement.repositories)
