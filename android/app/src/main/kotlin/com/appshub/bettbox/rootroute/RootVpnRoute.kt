@@ -76,7 +76,7 @@ object RootVpnRoute {
             val process = ProcessBuilder("su", "-c", command)
                 .redirectErrorStream(true)
                 .start()
-            val output = readAll(process)
+            val output = readAll(process, timeoutSec)
             if (!process.waitFor(timeoutSec, TimeUnit.SECONDS)) {
                 process.destroyForcibly()
                 return null
@@ -94,7 +94,7 @@ object RootVpnRoute {
                 .redirectErrorStream(true)
                 .start()
             process.outputStream.bufferedWriter().use { it.write(script) }
-            val output = readAll(process)
+            val output = readAll(process, timeoutSec)
             if (!process.waitFor(timeoutSec, TimeUnit.SECONDS)) {
                 process.destroyForcibly()
                 return null
@@ -106,7 +106,7 @@ object RootVpnRoute {
         }
     }
 
-    private fun readAll(process: Process): String {
+    private fun readAll(process: Process, timeoutSec: Long = 30): String {
         val sb = StringBuilder()
         val reader = Thread {
             try {
@@ -118,7 +118,7 @@ object RootVpnRoute {
         }
         reader.isDaemon = true
         reader.start()
-        reader.join(5000)
+        reader.join(timeoutSec * 1000)
         return synchronized(sb) { sb.toString() }
     }
 
@@ -174,7 +174,7 @@ object RootVpnRoute {
         done
         if [ -z "${'$'}TABLE" ]; then
           TABLE=$FALLBACK_TABLE
-          ip route add default dev "${'$'}TUN" table ${'$'}TABLE || exit 22
+          ip route replace default dev "${'$'}TUN" table ${'$'}TABLE || { echo "fallback route failed"; ip route show table all 2>/dev/null | grep -E "dev ${'$'}TUN" | head -n 5; exit 22; }
           echo "using fallback table ${'$'}TABLE"
         else
           echo "vpn table=${'$'}TABLE"
@@ -183,8 +183,8 @@ object RootVpnRoute {
         ip rule add priority $PRIORITY iif lo uidrange $UID_RANGE lookup "${'$'}TABLE" || exit 23
         ip rule show | grep -E "uidrange $UID_RANGE" || exit 24
         echo "ipv4 uidrange $UID_RANGE -> table ${'$'}TABLE via ${'$'}TUN"
-        echo "verify: ${'$'}(ip route get 8.8.8.8 iif lo uid 0 2>&1 | head -n 1)"
-        ip route get 8.8.8.8 iif lo uid 0 2>/dev/null | grep -q "dev ${'$'}TUN" || { echo "verify failed: uid 0 not routed via ${'$'}TUN"; exit 25; }
+        echo "verify: ${'$'}(ip route get 8.8.8.8 uid 0 2>&1 | head -n 1)"
+        ip route get 8.8.8.8 uid 0 2>/dev/null | grep -q "dev ${'$'}TUN" || { echo "verify failed: uid 0 not routed via ${'$'}TUN"; exit 25; }
 
         # IPv6 only when the VPN TUN really carries IPv6.
         if ip -6 -o addr show dev "${'$'}TUN" 2>/dev/null | grep -qi '$VPN_IPV6'; then
