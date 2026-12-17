@@ -148,3 +148,56 @@ class RootRouteResult {
     );
   }
 }
+
+/// Root boot autostart (Android only, Bettbox Enhanced).
+///
+/// Installs a service.d script (KernelSU/Magisk/APatch) that starts
+/// the app at boot with root priority, replacing the normal
+/// BOOT_COMPLETED auto-launch. The two toggles are mutually
+/// exclusive; enabling one turns the other off. Enabling checks
+/// root first and reminds the user to grant it.
+class RootAutoLaunch {
+  RootAutoLaunch._();
+
+  static const _enabledKey = 'root_auto_launch_enabled';
+  static bool _enabled = false;
+
+  static bool get enabledCached => system.isAndroid && _enabled;
+
+  static Future<bool> get enabled async {
+    await load();
+    return enabledCached;
+  }
+
+  static Future<void> load() async {
+    if (!system.isAndroid) return;
+    final prefs = await preferences.sharedPreferencesCompleter.future;
+    _enabled = prefs?.getBool(_enabledKey) ?? false;
+  }
+
+  /// Installs/removes the service.d script. Returns the result;
+  /// the persisted toggle only changes on success.
+  static Future<RootRouteResult> setEnabled(bool value) async {
+    RootVpnRoute.log('[Root自启动] ${value ? '开启，检测 root 并安装脚本…' : '关闭，移除脚本…'}');
+    if (value) {
+      final root = await RootVpnRoute.checkRoot();
+      if (!root.ok) {
+        RootVpnRoute.log('[Root自启动] 没有 root，未开启');
+        return root;
+      }
+    }
+    final res = await service?.rootAutoLaunchSet(value);
+    final result =
+        res ??
+        const RootRouteResult(ok: false, message: 'root autostart unavailable');
+    RootVpnRoute.log(
+      '[Root自启动] ${value ? '安装' : '移除'}${result.ok ? '成功' : '失败'}:\n${result.message}',
+    );
+    if (result.ok) {
+      _enabled = value;
+      final prefs = await preferences.sharedPreferencesCompleter.future;
+      await prefs?.setBool(_enabledKey, value);
+    }
+    return result;
+  }
+}

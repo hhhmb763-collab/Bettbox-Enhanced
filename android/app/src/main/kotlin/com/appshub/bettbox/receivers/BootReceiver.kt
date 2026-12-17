@@ -11,6 +11,7 @@ class BootReceiver : BroadcastReceiver() {
         private const val TAG = "BootReceiver"
         private const val PREFS_NAME = "FlutterSharedPreferences"
         private const val AUTO_LAUNCH_KEY = "flutter.autoLaunch"
+        private const val ROOT_AUTO_LAUNCH_KEY = "flutter.root_auto_launch_enabled"
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -20,6 +21,11 @@ class BootReceiver : BroadcastReceiver() {
 
         runCatching {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            // Root service.d autostart replaces this receiver.
+            if (prefs.getBoolean(ROOT_AUTO_LAUNCH_KEY, false)) {
+                Log.d(TAG, "Root autostart enabled, skipping normal boot receiver")
+                return@runCatching
+            }
             val autoLaunch = prefs.getBoolean(AUTO_LAUNCH_KEY, false)
 
             if (autoLaunch) {

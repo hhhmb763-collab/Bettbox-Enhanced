@@ -1,5 +1,6 @@
 import 'package:bett_box/common/common.dart';
 import 'package:bett_box/enum/enum.dart';
+import 'package:bett_box/plugins/root_vpn_route.dart';
 import 'package:bett_box/providers/config.dart';
 import 'package:bett_box/state.dart';
 import 'package:bett_box/widgets/widgets.dart';
@@ -44,11 +45,88 @@ class AutoLaunchItem extends ConsumerWidget {
       subtitle: Text(appLocalizations.autoLaunchDesc),
       delegate: SwitchDelegate(
         value: autoLaunch,
-        onChanged: (bool value) {
+        onChanged: (bool value) async {
+          if (value && await RootAutoLaunch.enabled) {
+            // Mutually exclusive with root autostart.
+            await RootAutoLaunch.setEnabled(false);
+          }
           ref
               .read(appSettingProvider.notifier)
               .updateState((state) => state.copyWith(autoLaunch: value));
         },
+      ),
+    );
+  }
+}
+
+/// Root boot autostart (Android only, Bettbox Enhanced): service.d
+/// script starts the app at boot with root priority. Mutually
+/// exclusive with the normal auto-launch above; enabling checks
+/// root first and reminds the user to grant it.
+class RootAutoLaunchItem extends ConsumerStatefulWidget {
+  const RootAutoLaunchItem({super.key});
+
+  @override
+  ConsumerState<RootAutoLaunchItem> createState() =>
+      _RootAutoLaunchItemState();
+}
+
+class _RootAutoLaunchItemState extends ConsumerState<RootAutoLaunchItem> {
+  bool _enabled = RootAutoLaunch.enabledCached;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    RootAutoLaunch.enabled.then((value) {
+      if (mounted && value != _enabled) setState(() => _enabled = value);
+    });
+  }
+
+  Future<void> _setEnabled(bool value) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final res = await RootAutoLaunch.setEnabled(value);
+      if (!res.ok) {
+        if (mounted) {
+          final zh = Localizations.localeOf(context).languageCode == 'zh';
+          await globalState.showMessage(
+            title: zh ? 'Root 开机自启动失败' : 'Root autostart failed',
+            message: TextSpan(
+              text: zh
+                  ? '没有拿到 root 权限或脚本安装失败，未开启。\n\n请打开 KernelSU / Magisk，在超级用户列表中给「Bettbox Enhanced」授权 root，然后再开启。\n\n${res.message}'
+                  : 'Root was not granted or script install failed. Grant root to "Bettbox Enhanced" in KernelSU / Magisk, then enable again.\n\n${res.message}',
+            ),
+          );
+        }
+        return;
+      }
+      if (value) {
+        // Mutually exclusive with the normal auto-launch.
+        ref
+            .read(appSettingProvider.notifier)
+            .updateState((state) => state.copyWith(autoLaunch: false));
+      }
+      if (mounted) setState(() => _enabled = value);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    return ListItem.switchItem(
+      title: Text(zh ? 'Root 开机自启动' : 'Root boot autostart'),
+      subtitle: Text(
+        zh
+            ? '用 root 的 service.d 脚本开机自启动，优先级最高，替代上面的「开机启动」（二选一，开启这个会自动关闭那个）。开启时检测 root，没授权会提醒。含软重启修复和诊断日志（/data/adb/service.d/bettbox-enhanced.log）。'
+            : 'Boot autostart via a root service.d script at the highest priority, replacing Auto Launch above (mutually exclusive). Enabling checks root. Includes soft-reboot recovery and a diagnostic log.',
+      ),
+      delegate: SwitchDelegate(
+        value: _enabled,
+        onChanged: _busy ? (_) {} : _setEnabled,
       ),
     );
   }
@@ -644,6 +722,7 @@ class ApplicationSettingView extends ConsumerWidget {
     );
     List<Widget> items = [
       AutoLaunchItem(),
+      if (system.isAndroid) const RootAutoLaunchItem(),
       if (system.isDesktop) ...[SilentLaunchItem()],
       AutoRunItem(),
       if (system.isAndroid) ...[HiddenItem()],

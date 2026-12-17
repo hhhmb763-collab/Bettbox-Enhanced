@@ -62,6 +62,10 @@ object RootVpnRoute {
         return Result(res.first == 0, res.second.trim().ifEmpty { "route removed" })
     }
 
+    /** Shared su runner for RootAutoLaunch. */
+    fun runSuCommand(command: String, timeoutSec: Long): Pair<Int, String>? =
+        runSu(command, timeoutSec)
+
     // ------------------------------------------------------------------ su
 
     private fun runSu(command: String, timeoutSec: Long): Pair<Int, String>? {

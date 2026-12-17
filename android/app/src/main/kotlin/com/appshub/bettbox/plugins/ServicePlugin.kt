@@ -7,6 +7,7 @@ import com.appshub.bettbox.ColdStart
 import com.appshub.bettbox.GlobalState
 import com.appshub.bettbox.RunState
 import com.appshub.bettbox.models.VpnOptions
+import com.appshub.bettbox.rootroute.RootAutoLaunch
 import com.appshub.bettbox.rootroute.RootVpnRoute
 import com.google.gson.Gson
 import io.flutter.embedding.engine.plugins.FlutterPlugin
@@ -17,6 +18,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
 
     private lateinit var channel: MethodChannel
+    private lateinit var appContext: android.content.Context
 
     companion object {
         private val activeChannels = CopyOnWriteArrayList<MethodChannel>()
@@ -57,6 +59,7 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     }
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        appContext = binding.applicationContext
         channel = MethodChannel(binding.binaryMessenger, "service").apply {
             setMethodCallHandler(this@ServicePlugin)
         }
@@ -123,6 +126,12 @@ class ServicePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             "rootCheck" -> runRoot(result) { RootVpnRoute.checkRoot() }
             "rootVpnRouteStart" -> runRoot(result) { RootVpnRoute.start() }
             "rootVpnRouteStop" -> runRoot(result) { RootVpnRoute.stop() }
+            "rootAutoLaunchSet" -> runRoot(result) {
+                RootAutoLaunch.setEnabled(
+                    appContext,
+                    call.argument<Boolean>("enabled") ?: false,
+                )
+            }
             else -> result.notImplemented()
         }
     }

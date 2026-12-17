@@ -79,6 +79,14 @@ class Service {
     return RootRouteResult.fromMap(res);
   }
 
+  Future<RootRouteResult> rootAutoLaunchSet(bool enabled) async {
+    final res = await methodChannel.invokeMethod<Map<dynamic, dynamic>>(
+      'rootAutoLaunchSet',
+      {'enabled': enabled},
+    );
+    return RootRouteResult.fromMap(res);
+  }
+
   Future<RootRouteResult> rootVpnRouteStop() async {
     final res = await methodChannel.invokeMethod<Map<dynamic, dynamic>>(
       'rootVpnRouteStop',
