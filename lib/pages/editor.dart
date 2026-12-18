@@ -526,10 +526,11 @@ class _EditorPageState extends ConsumerState<EditorPage> {
     final navigator = Navigator.of(context);
     final navigatorBox = navigator.context.findRenderObject();
     if (navigatorBox is! RenderBox) return;
+    final wrap = WallpaperScope.capture(context);
     final route = EditorMenuRoute(
       barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
       anchor: navigatorBox.globalToLocal(request.globalPosition),
-      builder: (_) => CommonPopupMenu(items: items),
+      builder: (_) => wrap(CommonPopupMenu(items: items)),
     );
     final stopWatching = _closeOnceOutdated(() {
       if (route.isCurrent) navigator.pop();
@@ -696,6 +697,7 @@ class _EditorPageState extends ConsumerState<EditorPage> {
       ),
       PopupMenuItemData(
         icon: _lineWrap ? Icons.check : Icons.wrap_text,
+        checked: _lineWrap,
         label: appLocalizations.lineWrap,
         onPressed: _toggleLineWrap,
       ),

@@ -424,7 +424,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "autoUpdateInterval": MessageLookupByLibrary.simpleMessage("自動更新間隔（分）"),
     "availability": MessageLookupByLibrary.simpleMessage("可用率"),
     "back": MessageLookupByLibrary.simpleMessage("戻る"),
-    "backgroundWatermark": MessageLookupByLibrary.simpleMessage("背景ウォーターマーク"),
+    "backgroundWatermark": MessageLookupByLibrary.simpleMessage("カードウォーターマーク"),
     "backup": MessageLookupByLibrary.simpleMessage("バックアップ"),
     "backupAll": MessageLookupByLibrary.simpleMessage("すべてのデータをバックアップ"),
     "backupAndRecovery": MessageLookupByLibrary.simpleMessage("バックアップと復元"),
@@ -469,7 +469,6 @@ class MessageLookup extends MessageLookupByLibrary {
     "blacklistMode": MessageLookupByLibrary.simpleMessage("ブラックリストモード"),
     "blockComment": MessageLookupByLibrary.simpleMessage("コメント"),
     "builtIn": MessageLookupByLibrary.simpleMessage("内蔵"),
-    "builtInManagedMode": MessageLookupByLibrary.simpleMessage("内蔵モード"),
     "bundleAddUrl": MessageLookupByLibrary.simpleMessage("サブスクリプションのリンク"),
     "bundleAddUrlDesc": MessageLookupByLibrary.simpleMessage(
       "新しいサブスクリプションとしてインポートして追加",
@@ -2149,10 +2148,22 @@ class MessageLookup extends MessageLookupByLibrary {
     "smartDelayLaunchDesc": MessageLookupByLibrary.simpleMessage(
       "ネットワーク接続完了後に起動",
     ),
-    "smartGroupType": MessageLookupByLibrary.simpleMessage("Smart"),
     "smartNetwork": MessageLookupByLibrary.simpleMessage("ネットワーク別に記録"),
     "smartNetworkDesc": MessageLookupByLibrary.simpleMessage(
       "オンにすると、現在のネットワーク種別ごとに記録を分け、より正確な Smart の引き継ぎを行います",
+    ),
+    "smartSensitivity": MessageLookupByLibrary.simpleMessage("切り替え感度"),
+    "smartSensitivityActive": MessageLookupByLibrary.simpleMessage("積極的"),
+    "smartSensitivityActiveDesc": MessageLookupByLibrary.simpleMessage(
+      "より性能の良いノードへ素早く切り替えます",
+    ),
+    "smartSensitivityBalanced": MessageLookupByLibrary.simpleMessage("バランス"),
+    "smartSensitivityBalancedDesc": MessageLookupByLibrary.simpleMessage(
+      "安定性と速度のバランスを取ります",
+    ),
+    "smartSensitivityLazy": MessageLookupByLibrary.simpleMessage("控えめ"),
+    "smartSensitivityLazyDesc": MessageLookupByLibrary.simpleMessage(
+      "現在のノードをできるだけ維持し、明らかに悪化したときだけ切り替えます",
     ),
     "smartTakeover": MessageLookupByLibrary.simpleMessage("Smart 引き継ぎモード"),
     "smartTakeoverDesc": MessageLookupByLibrary.simpleMessage(

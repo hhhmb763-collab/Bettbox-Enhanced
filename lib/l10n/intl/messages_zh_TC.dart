@@ -398,7 +398,7 @@ class MessageLookup extends MessageLookupByLibrary {
     "autoUpdateInterval": MessageLookupByLibrary.simpleMessage("自動更新間隔（分鐘）"),
     "availability": MessageLookupByLibrary.simpleMessage("可用率"),
     "back": MessageLookupByLibrary.simpleMessage("返回"),
-    "backgroundWatermark": MessageLookupByLibrary.simpleMessage("背景浮水印"),
+    "backgroundWatermark": MessageLookupByLibrary.simpleMessage("卡片浮水印"),
     "backup": MessageLookupByLibrary.simpleMessage("備份"),
     "backupAll": MessageLookupByLibrary.simpleMessage("備份所有資料"),
     "backupAndRecovery": MessageLookupByLibrary.simpleMessage("備份與還原"),
@@ -435,7 +435,6 @@ class MessageLookup extends MessageLookupByLibrary {
     "blacklistMode": MessageLookupByLibrary.simpleMessage("黑名單模式"),
     "blockComment": MessageLookupByLibrary.simpleMessage("註解"),
     "builtIn": MessageLookupByLibrary.simpleMessage("內建"),
-    "builtInManagedMode": MessageLookupByLibrary.simpleMessage("內建託管模式"),
     "bundleAddUrl": MessageLookupByLibrary.simpleMessage("訂閱連結"),
     "bundleAddUrlDesc": MessageLookupByLibrary.simpleMessage("匯入為新訂閱並加入成員"),
     "bundleCollapse": MessageLookupByLibrary.simpleMessage("收起成員訂閱"),
@@ -1935,14 +1934,26 @@ class MessageLookup extends MessageLookupByLibrary {
     "smartDelayLaunchDesc": MessageLookupByLibrary.simpleMessage(
       "仅在網路成功連線以後啟動",
     ),
-    "smartGroupType": MessageLookupByLibrary.simpleMessage("Smart"),
     "smartNetwork": MessageLookupByLibrary.simpleMessage("按網路標識記錄"),
     "smartNetworkDesc": MessageLookupByLibrary.simpleMessage(
       "開啟後將根據目前網路類型分離記錄，以實現更精準的智能接管邏輯",
     ),
-    "smartTakeover": MessageLookupByLibrary.simpleMessage("Smart 接管模式"),
+    "smartSensitivity": MessageLookupByLibrary.simpleMessage("切換靈敏度"),
+    "smartSensitivityActive": MessageLookupByLibrary.simpleMessage("積極"),
+    "smartSensitivityActiveDesc": MessageLookupByLibrary.simpleMessage(
+      "更快切換到表現更好的節點",
+    ),
+    "smartSensitivityBalanced": MessageLookupByLibrary.simpleMessage("均衡"),
+    "smartSensitivityBalancedDesc": MessageLookupByLibrary.simpleMessage(
+      "在穩定和速度之間取得平衡",
+    ),
+    "smartSensitivityLazy": MessageLookupByLibrary.simpleMessage("懶惰"),
+    "smartSensitivityLazyDesc": MessageLookupByLibrary.simpleMessage(
+      "在目前節點明顯變差時切換",
+    ),
+    "smartTakeover": MessageLookupByLibrary.simpleMessage("智能接管模式"),
     "smartTakeoverDesc": MessageLookupByLibrary.simpleMessage(
-      "開啟後將使用智能計算的 Smart 健康度接管內核 url-test 切換邏輯",
+      "開啟後將使用智能計算的健康度接管內核 url-test 切換邏輯",
     ),
     "sniffHost": MessageLookupByLibrary.simpleMessage("嗅探網域"),
     "sniffer": MessageLookupByLibrary.simpleMessage("Sniffer"),

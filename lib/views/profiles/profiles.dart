@@ -77,12 +77,60 @@ class _ProfilesViewState extends ConsumerState<ProfilesView>
 
   String? _expandingId;
   String _query = '';
+  Set<String>? _selectedNodes;
   final _scrollController = ScrollController();
   bool get _showNodes => ref.read(profilesSlideProvider).showNodes;
 
   void _handleSearch(String value) {
     if (_query == value) return;
-    setState(() => _query = value);
+    setState(() {
+      _query = value;
+      if (_selectedNodes != null) _selectedNodes = {};
+    });
+  }
+
+  void _handleSelectNode(String id) {
+    final selected = _selectedNodes;
+    if (selected == null) return;
+    setState(
+      () => _selectedNodes = selected.contains(id)
+          ? selected.difference({id})
+          : {...selected, id},
+    );
+  }
+
+  void _handleStartSelect([String? id]) {
+    if (system.isAndroid &&
+        id != null &&
+        ref.read(
+          appSettingProvider.select((s) => s.enableNavBarHapticFeedback),
+        )) {
+      HapticFeedback.mediumImpact();
+    }
+    setState(() => _selectedNodes = {?id});
+  }
+
+  void _handleSelectAllNodes() {
+    final selected = _selectedNodes;
+    if (selected == null) return;
+    final ids = {
+      for (final node in filterNodes(ref.read(nodesProvider), _query)) node.id,
+    };
+    setState(() => _selectedNodes = ids.every(selected.contains) ? {} : ids);
+  }
+
+  Future<void> _handleDeleteNodes() async {
+    final selected = _selectedNodes;
+    if (selected == null || selected.isEmpty) return;
+    final res = await globalState.showMessage(
+      title: appLocalizations.tip,
+      message: TextSpan(
+        text: appLocalizations.deleteMultipTip(appLocalizations.node),
+      ),
+    );
+    if (res != true || !mounted) return;
+    ref.read(nodesProvider.notifier).removeAll(selected);
+    setState(() => _selectedNodes = null);
   }
 
   void _handleSearchProfiles(String value) => _handleSearch(value);
@@ -331,6 +379,20 @@ class _ProfilesViewState extends ConsumerState<ProfilesView>
   }
 
   List<Widget> _buildActions() {
+    if (_selectedNodes != null) {
+      return [
+        IconButton(
+          onPressed: _handleSelectAllNodes,
+          tooltip: appLocalizations.selectAll,
+          icon: const AppIcon(Icons.select_all_rounded),
+        ),
+        IconButton(
+          onPressed: () => setState(() => _selectedNodes = null),
+          tooltip: appLocalizations.cancel,
+          icon: const AppIcon(Icons.close_rounded),
+        ),
+      ];
+    }
     return [
       IconButton(
         onPressed: () {
@@ -360,10 +422,26 @@ class _ProfilesViewState extends ConsumerState<ProfilesView>
       ),
       _buildSwitchAction(),
       if (_showNodes)
-        IconButton(
-          onPressed: _handleSortNodes,
-          tooltip: appLocalizations.sort,
-          icon: const AppIcon(Icons.sort),
+        CommonPopupBox(
+          popup: CommonPopupMenu(
+            items: [
+              PopupMenuItemData(
+                icon: Icons.sort,
+                label: appLocalizations.sort,
+                onPressed: _handleSortNodes,
+              ),
+              PopupMenuItemData(
+                icon: Icons.edit_outlined,
+                label: appLocalizations.edit,
+                onPressed: _handleStartSelect,
+              ),
+            ],
+          ),
+          targetBuilder: (open) => IconButton(
+            onPressed: open,
+            tooltip: appLocalizations.more,
+            icon: const AppIcon(Icons.more_vert),
+          ),
         )
       else
         CommonPopupBox(
@@ -392,9 +470,11 @@ class _ProfilesViewState extends ConsumerState<ProfilesView>
 
   Widget _buildFAB() {
     final isMobileView = ref.watch(isMobileViewProvider);
+    final selected = _selectedNodes;
     final label = _showNodes
         ? appLocalizations.addNode
         : appLocalizations.addProfile;
+    final scheme = context.colorScheme;
     return Padding(
       padding: EdgeInsets.only(
         bottom: isMobileView
@@ -402,12 +482,26 @@ class _ProfilesViewState extends ConsumerState<ProfilesView>
             : 0,
       ),
       child: WallpaperFab(
-        child: FloatingActionButton.extended(
-          heroTag: null,
-          onPressed: _showNodes ? _handleShowAddNode : _handleShowAddExtendPage,
-          icon: const AppIcon(Icons.add),
-          label: Text(label),
-        ),
+        child: selected != null && _showNodes
+            ? FloatingActionButton.extended(
+                heroTag: null,
+                onPressed: selected.isEmpty ? null : _handleDeleteNodes,
+                backgroundColor: Color.alphaBlend(
+                  scheme.error.withValues(alpha: 0.14),
+                  scheme.surfaceContainerHigh,
+                ),
+                foregroundColor: scheme.error,
+                icon: const AppIcon(Icons.delete_outline),
+                label: Text(appLocalizations.delete),
+              )
+            : FloatingActionButton.extended(
+                heroTag: null,
+                onPressed: _showNodes
+                    ? _handleShowAddNode
+                    : _handleShowAddExtendPage,
+                icon: const AppIcon(Icons.add),
+                label: Text(label),
+              ),
       ),
     );
   }
@@ -430,6 +524,7 @@ class _ProfilesViewState extends ConsumerState<ProfilesView>
           );
     ref.listen(profilesSlideProvider, (prev, next) {
       if (prev?.showNodes == next.showNodes) return;
+      if (_selectedNodes != null) setState(() => _selectedNodes = null);
       _handleSearch('');
       if (!next.animate) return;
       _flashController.forward(from: 0);
@@ -446,24 +541,45 @@ class _ProfilesViewState extends ConsumerState<ProfilesView>
     ) {
       if (!next && _showNodes) _handleSearch('');
     });
-    return CommonScaffold(
-      title: showNodes ? appLocalizations.node : appLocalizations.profiles,
-      floatingActionButton: _buildFAB(),
-      searchState: searchable
-          ? AppBarSearchState(
-              onSearch: showNodes ? _handleSearchNodes : _handleSearchProfiles,
-            )
-          : null,
-      actions: _buildActions(),
-      body: SlidePages(
-        index: showNodes ? 1 : 0,
-        animate: animate,
-        scrollable: !(system.isAndroid && nodesEmpty && !showNodes),
-        onChanged: _handleSlideChanged,
-        children: [
-          _buildProfiles(showNodes ? '' : _query),
-          if (showNodes) NodesBody(query: _query) else const NodesBody(),
-        ],
+    final selected = showNodes ? _selectedNodes : null;
+    return PopScope(
+      canPop: selected == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) setState(() => _selectedNodes = null);
+      },
+      child: CommonScaffold(
+        title: selected != null
+            ? appLocalizations.selectedCountTitle(selected.length)
+            : showNodes
+            ? appLocalizations.node
+            : appLocalizations.profiles,
+        floatingActionButton: _buildFAB(),
+        searchState: searchable
+            ? AppBarSearchState(
+                onSearch: showNodes
+                    ? _handleSearchNodes
+                    : _handleSearchProfiles,
+              )
+            : null,
+        actions: _buildActions(),
+        body: SlidePages(
+          index: showNodes ? 1 : 0,
+          animate: animate,
+          scrollable: !(system.isAndroid && nodesEmpty && !showNodes),
+          onChanged: _handleSlideChanged,
+          children: [
+            _buildProfiles(showNodes ? '' : _query),
+            if (showNodes)
+              NodesBody(
+                query: _query,
+                selected: selected,
+                onSelect: _handleSelectNode,
+                onLongPress: _handleStartSelect,
+              )
+            else
+              const NodesBody(),
+          ],
+        ),
       ),
     );
   }
@@ -580,23 +696,77 @@ class _ProfileFold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final grid = Grid(
+    const spacing = 14.0;
+    final color = context.colorScheme.outlineVariant;
+    return Grid(
       rowAligned: true,
-      mainAxisSpacing: 14,
-      crossAxisSpacing: 14,
+      mainAxisSpacing: spacing,
+      crossAxisSpacing: spacing,
       crossAxisCount: columns,
-      children: [for (final child in children) GridItem(child: child)],
-    );
-    if (columns > 1) return grid;
-    return Container(
-      margin: const EdgeInsets.only(left: 6),
-      padding: const EdgeInsets.only(left: 12),
-      decoration: BoxDecoration(
-        border: Border(
-          left: BorderSide(color: context.colorScheme.outlineVariant, width: 2),
-        ),
-      ),
-      child: grid,
+      children: [
+        for (final (index, child) in children.indexed)
+          GridItem(
+            child: columns > 1
+                ? child
+                : CustomPaint(
+                    painter: _BranchPainter(
+                      color: color,
+                      top: index == 0 ? 0 : spacing,
+                      last: index == children.length - 1,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 20),
+                      child: child,
+                    ),
+                  ),
+          ),
+      ],
     );
   }
+}
+
+class _BranchPainter extends CustomPainter {
+  final Color color;
+  final double top;
+  final bool last;
+
+  const _BranchPainter({
+    required this.color,
+    required this.top,
+    required this.last,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const x = 7.0;
+    const radius = 12.0;
+    final center = size.height / 2;
+    final path = Path()
+      ..moveTo(x, -top)
+      ..lineTo(x, center - radius)
+      ..arcToPoint(
+        Offset(x + radius, center),
+        radius: const Radius.circular(radius),
+        clockwise: false,
+      )
+      ..lineTo(20, center);
+    if (!last) {
+      path
+        ..moveTo(x, center - radius)
+        ..lineTo(x, size.height);
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_BranchPainter oldDelegate) =>
+      color != oldDelegate.color ||
+      top != oldDelegate.top ||
+      last != oldDelegate.last;
 }

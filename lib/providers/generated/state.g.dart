@@ -228,7 +228,7 @@ final class CoreStateProvider
   }
 }
 
-String _$coreStateHash() => r'720ca77717a5458dca6026db8f435ff980193cbd';
+String _$coreStateHash() => r'7285d9e02a4f218d53cca954e62d145b227fb9b8';
 
 @ProviderFor(updateParams)
 final updateParamsProvider = UpdateParamsProvider._();
@@ -2868,3 +2868,72 @@ final class HomeWidgetSnapshotProvider
 
 String _$homeWidgetSnapshotHash() =>
     r'd88d6f0a3f36366a4c63fd52acdb09331ccf1aa8';
+
+@ProviderFor(profileProxyCount)
+final profileProxyCountProvider = ProfileProxyCountFamily._();
+
+final class ProfileProxyCountProvider
+    extends $FunctionalProvider<AsyncValue<int>, int, FutureOr<int>>
+    with $FutureModifier<int>, $FutureProvider<int> {
+  ProfileProxyCountProvider._({
+    required ProfileProxyCountFamily super.from,
+    required (String, DateTime?) super.argument,
+  }) : super(
+         retry: null,
+         name: r'profileProxyCountProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$profileProxyCountHash();
+
+  @override
+  String toString() {
+    return r'profileProxyCountProvider'
+        ''
+        '$argument';
+  }
+
+  @$internal
+  @override
+  $FutureProviderElement<int> $createElement($ProviderPointer pointer) =>
+      $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<int> create(Ref ref) {
+    final argument = this.argument as (String, DateTime?);
+    return profileProxyCount(ref, argument.$1, argument.$2);
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is ProfileProxyCountProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$profileProxyCountHash() => r'faca5e4b24a530c6cd1a746f850181487218b06c';
+
+final class ProfileProxyCountFamily extends $Family
+    with $FunctionalFamilyOverride<FutureOr<int>, (String, DateTime?)> {
+  ProfileProxyCountFamily._()
+    : super(
+        retry: null,
+        name: r'profileProxyCountProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  ProfileProxyCountProvider call(String profileId, DateTime? updatedAt) =>
+      ProfileProxyCountProvider._(argument: (profileId, updatedAt), from: this);
+
+  @override
+  String toString() => r'profileProxyCountProvider';
+}

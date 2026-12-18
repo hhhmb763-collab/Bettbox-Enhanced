@@ -167,12 +167,17 @@ CoreState coreState(Ref ref) {
     appSettingProvider.select((state) => state.onlyStatisticsProxy),
   );
   final trafficStatsProps = ref.watch(trafficStatsSettingProvider);
-  final (delayHistory, smartTakeover, smartNetwork) = ref.watch(
-    proxiesStyleSettingProvider.select(
-      (state) =>
-          (state.delayStability, state.smartTakeover, state.smartNetwork),
-    ),
-  );
+  final (delayHistory, smartTakeover, smartNetwork, smartSensitivity) = ref
+      .watch(
+        proxiesStyleSettingProvider.select(
+          (state) => (
+            state.delayStability,
+            state.smartTakeover,
+            state.smartNetwork,
+            state.smartSensitivity,
+          ),
+        ),
+      );
   final networkKey = system.isAndroid
       ? ''
       : ref.watch(
@@ -187,6 +192,7 @@ CoreState coreState(Ref ref) {
     delayHistory: delayHistory,
     smartPick: delayHistory && smartTakeover,
     smartNetwork: delayHistory && smartNetwork,
+    smartSensitivity: smartSensitivity,
     networkKey: networkKey,
   );
 }
@@ -1409,4 +1415,20 @@ HomeWidgetSnapshot homeWidgetSnapshot(Ref ref) {
     light: light,
     dark: dark,
   );
+}
+
+@riverpod
+Future<int> profileProxyCount(
+  Ref ref,
+  String profileId,
+  DateTime? updatedAt,
+) async {
+  final link = ref.keepAlive();
+  try {
+    return await globalState.getProfileProxyCount(profileId);
+  } catch (e) {
+    commonPrint.warn('Count proxies failed: $e');
+    link.close();
+    return 0;
+  }
 }

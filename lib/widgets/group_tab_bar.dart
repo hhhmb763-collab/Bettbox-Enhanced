@@ -340,7 +340,7 @@ class _GroupTabBarState extends ConsumerState<GroupTabBar> {
     final unselectedBg = solidBg.withValues(alpha: opacity);
     final selectedBg = isLight
         ? Color.alphaBlend(
-            colorScheme.secondaryContainer.withValues(alpha: 0.78),
+            colorScheme.primary.withValues(alpha: 0.125),
             colorScheme.surfaceContainerLowest,
           )
         : Color.alphaBlend(
@@ -527,7 +527,7 @@ class _GroupTabChipState extends State<_GroupTabChip>
     reverseDuration: const Duration(milliseconds: 110),
     value: widget.selectedIndex.value == widget.index ? 1.0 : 0.0,
   );
-  late final Animation<double> _animation = CurvedAnimation(
+  late final CurvedAnimation _animation = CurvedAnimation(
     parent: _controller,
     curve: Curves.easeOutCubic,
     reverseCurve: Curves.easeOutQuad,
@@ -555,6 +555,7 @@ class _GroupTabChipState extends State<_GroupTabChip>
   @override
   void dispose() {
     widget.selectedIndex.removeListener(_onSelectedChanged);
+    _animation.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -574,61 +575,70 @@ class _GroupTabChipState extends State<_GroupTabChip>
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: (_) => setState(() => _pressed = true),
-      onTapCancel: () => setState(() => _pressed = false),
-      onTap: () {
-        if (_pressed) setState(() => _pressed = false);
-        widget.onTap();
-      },
-      child: AnimatedScale(
-        scale: _pressed ? 0.95 : 1.0,
-        duration: const Duration(milliseconds: 90),
-        curve: Curves.easeOutCubic,
-        child: AnimatedBuilder(
-          animation: _animation,
-          builder: (_, _) {
-            final t = _animation.value;
-            final bgColor = Color.lerp(
-              widget.unselectedBg,
-              widget.selectedBg,
-              t,
-            )!;
-            final borderColor = Color.lerp(
-              widget.unselectedBorder,
-              widget.selectedBorder,
-              t,
-            )!;
-            final textColor = Color.lerp(
-              widget.unselectedText,
-              widget.selectedText,
-              t,
-            )!;
-            return Container(
-              constraints: const BoxConstraints(
-                minWidth: 64,
-                minHeight: GroupTabBar.height,
-                maxHeight: GroupTabBar.height,
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              decoration: ShapeDecoration(
-                color: bgColor,
-                shape: RoundedSuperellipseBorder(
-                  borderRadius: BorderRadius.circular(GroupTabBar.height / 2),
-                  side: BorderSide(color: borderColor, width: 1.0 + 0.15 * t),
+    return ValueListenableBuilder<int>(
+      valueListenable: widget.selectedIndex,
+      builder: (_, value, child) => Semantics(
+        container: true,
+        button: true,
+        selected: value == widget.index,
+        child: child,
+      ),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapCancel: () => setState(() => _pressed = false),
+        onTap: () {
+          if (_pressed) setState(() => _pressed = false);
+          widget.onTap();
+        },
+        child: AnimatedScale(
+          scale: _pressed ? 0.95 : 1.0,
+          duration: const Duration(milliseconds: 90),
+          curve: Curves.easeOutCubic,
+          child: AnimatedBuilder(
+            animation: _animation,
+            builder: (_, _) {
+              final t = _animation.value;
+              final bgColor = Color.lerp(
+                widget.unselectedBg,
+                widget.selectedBg,
+                t,
+              )!;
+              final borderColor = Color.lerp(
+                widget.unselectedBorder,
+                widget.selectedBorder,
+                t,
+              )!;
+              final textColor = Color.lerp(
+                widget.unselectedText,
+                widget.selectedText,
+                t,
+              )!;
+              return Container(
+                constraints: const BoxConstraints(
+                  minWidth: 64,
+                  minHeight: GroupTabBar.height,
+                  maxHeight: GroupTabBar.height,
                 ),
-              ),
-              child: Center(
-                widthFactor: 1,
-                child: EmojiText(
-                  widget.label,
-                  maxLines: 1,
-                  style: widget.style?.copyWith(color: textColor),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                decoration: ShapeDecoration(
+                  color: bgColor,
+                  shape: RoundedSuperellipseBorder(
+                    borderRadius: BorderRadius.circular(GroupTabBar.height / 2),
+                    side: BorderSide(color: borderColor, width: 1.0 + 0.15 * t),
+                  ),
                 ),
-              ),
-            );
-          },
+                child: Center(
+                  widthFactor: 1,
+                  child: EmojiText(
+                    widget.label,
+                    maxLines: 1,
+                    style: widget.style?.copyWith(color: textColor),
+                  ),
+                ),
+              );
+            },
+          ),
         ),
       ),
     );
