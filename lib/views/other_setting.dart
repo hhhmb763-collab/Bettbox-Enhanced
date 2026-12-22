@@ -683,7 +683,7 @@ class TraySection extends ConsumerWidget {
           title: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(appLocalizations.trayEnhancement),
+              Flexible(child: Text(appLocalizations.trayEnhancement)),
               if (showClickBehaviorSetting) ...[
                 TitleSettingButton(
                   tooltip: appLocalizations.trayClickBehavior,
@@ -894,25 +894,39 @@ class _OtherSettingViewState extends State<OtherSettingView>
 
   @override
   Widget build(BuildContext context) {
-    final items = [
-      if (system.isAndroid) const RootVpnRouteItem(),
-      if (system.isAndroid) const RootVpnRouteLogItem(),
-      const SmartAutoStopSection(),
-      if (system.isAndroid) const DozeSuspendItem(),
-      if (system.isAndroid) const QuickResponseItem(),
-      if (system.isAndroid) const StoreFixItem(),
-      const LoopbackProtectionItem(),
-      const DisableQuicSection(),
-      if (system.isAndroid) const HighPriorityNotificationItem(),
-      if (system.isAndroid) const NetworkSpeedNotificationItem(),
-      if (!system.isAndroid) const TraySection(),
-      if (system.isWindows) const HighPriorityItem(),
-      if (system.isWindows) const NetworkFixItem(),
-      if (system.isDesktop) const CloseConnectionsItem(),
-      if (_showBatteryOptimization)
-        BatteryOptimizationItem(onRequest: _requestBatteryOptimization),
-    ];
-
-    return generateListView(generateSection(items: items));
+    return generateListView([
+      ...generateSection(
+        title: appLocalizations.connections,
+        items: [
+          if (system.isAndroid) const RootVpnRouteItem(),
+          if (system.isAndroid) const RootVpnRouteLogItem(),
+          const SmartAutoStopSection(),
+          if (system.isAndroid) const QuickResponseItem(),
+          if (system.isDesktop) const CloseConnectionsItem(),
+          const LoopbackProtectionItem(),
+          const DisableQuicSection(),
+        ],
+      ),
+      if (system.isAndroid)
+        ...generateSection(
+          title: appLocalizations.notification,
+          items: const [
+            HighPriorityNotificationItem(),
+            NetworkSpeedNotificationItem(),
+          ],
+        ),
+      ...generateSection(
+        title: appLocalizations.system,
+        items: [
+          if (system.isAndroid) const DozeSuspendItem(),
+          if (system.isAndroid) const StoreFixItem(),
+          if (!system.isAndroid) const TraySection(),
+          if (system.isWindows) const HighPriorityItem(),
+          if (system.isWindows) const NetworkFixItem(),
+          if (_showBatteryOptimization)
+            BatteryOptimizationItem(onRequest: _requestBatteryOptimization),
+        ],
+      ),
+    ]);
   }
 }
