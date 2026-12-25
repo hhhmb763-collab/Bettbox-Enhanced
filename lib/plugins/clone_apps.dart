@@ -1,0 +1,64 @@
+/// ColorOS clone apps (Android user 999, sometimes 10), pure logic
+/// kept separate from the root/service plumbing so it is unit
+/// testable. Clone entries are stored in the access-control lists
+/// as "userId:packageName"; main entries stay plain package names.
+class CloneApp {
+  final int userId;
+  final String packageName;
+  final int uid;
+
+  const CloneApp({
+    required this.userId,
+    required this.packageName,
+    required this.uid,
+  });
+
+  String get key => '$userId:$packageName';
+
+  String get cacheLine => '$userId $packageName $uid';
+
+  static CloneApp? parseCache(String line) {
+    final parts = line.trim().split(' ');
+    if (parts.length != 3) return null;
+    final userId = int.tryParse(parts[0]);
+    final uid = int.tryParse(parts[2]);
+    if (userId == null || uid == null || parts[1].isEmpty) return null;
+    return CloneApp(userId: userId, packageName: parts[1], uid: uid);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is CloneApp &&
+      other.userId == userId &&
+      other.packageName == packageName &&
+      other.uid == uid;
+
+  @override
+  int get hashCode => Object.hash(userId, packageName, uid);
+}
+
+/// Whether any clone app is covered by the VPN under the current
+/// access-control mode. Android resolves an allowed main package to
+/// every user, so a clone whose main package is allowed (or not
+/// rejected) is inside the VPN uid set even without a clone entry.
+/// Blacklist granularity therefore follows the main package, same
+/// as the system: rejecting only the "999:" entry does not remove
+/// the clone from the VPN.
+bool clonesCoveredByVpn({
+  required bool accessEnable,
+  required bool acceptMode,
+  required List<String> acceptList,
+  required List<String> rejectList,
+  required List<CloneApp> clones,
+}) {
+  if (clones.isEmpty) return false;
+  if (!accessEnable) return true;
+  if (acceptMode) {
+    return clones.any(
+      (app) =>
+          acceptList.contains(app.packageName) ||
+          acceptList.contains(app.key),
+    );
+  }
+  return clones.any((app) => !rejectList.contains(app.packageName));
+}

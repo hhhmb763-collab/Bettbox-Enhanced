@@ -1,8 +1,11 @@
 import 'package:bett_box/common/preferences.dart';
 import 'package:bett_box/common/system.dart';
+import 'package:bett_box/plugins/clone_apps.dart';
 import 'package:bett_box/plugins/service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+
+export 'package:bett_box/plugins/clone_apps.dart';
 
 /// "Non-app processes via VPN" (Android only, Bettbox Enhanced).
 ///
@@ -27,7 +30,13 @@ class RootVpnRoute {
   static const _logsKey = 'root_non_app_vpn_route_logs';
   static const _maxLogs = 1000;
   static const _cloneDetectedKey = 'clone_apps_detected';
+  static const _cloneCacheKey = 'clone_apps_cache';
   static bool _cloneDetected = false;
+  static List<CloneApp> _cloneCache = const [];
+
+  /// Last enumerated clone apps, persisted across restarts so the
+  /// VPN start path can decide without opening access control.
+  static List<CloneApp> get cloneCache => List.unmodifiable(_cloneCache);
 
   static bool _enabled = false;
   static final List<String> _logs = [];
@@ -48,6 +57,10 @@ class RootVpnRoute {
     final prefs = await preferences.sharedPreferencesCompleter.future;
     _enabled = prefs?.getBool(_enabledKey) ?? false;
     _cloneDetected = prefs?.getBool(_cloneDetectedKey) ?? false;
+    _cloneCache = [
+      for (final line in prefs?.getStringList(_cloneCacheKey) ?? const [])
+        ?CloneApp.parseCache(line),
+    ];
     if (!_logsLoaded) {
       _logsLoaded = true;
       _logs
@@ -246,9 +259,13 @@ class RootVpnRoute {
         CloneApp(userId: userId, packageName: parts[1], uid: uid),
       );
     }
+    _cloneCache = clones;
+    final prefs = await preferences.sharedPreferencesCompleter.future;
+    await prefs?.setStringList(_cloneCacheKey, [
+      for (final clone in clones) clone.cacheLine,
+    ]);
     if (clones.isNotEmpty && !_cloneDetected) {
       _cloneDetected = true;
-      final prefs = await preferences.sharedPreferencesCompleter.future;
       await prefs?.setBool(_cloneDetectedKey, true);
     }
     log('[分身] 检测到 ${clones.length} 个分身应用:');
@@ -314,6 +331,58 @@ class RootVpnRoute {
     return result;
   }
 
+  /// Android 17 blocks cross-profile loopback, so a clone covered
+  /// by the VPN cannot reach the VPN HTTP proxy at 127.0.0.1 and
+  /// reports no network. When that applies the caller must skip
+  /// setHttpProxy and keep clone traffic on the TUN path.
+  ///
+  /// The clone cache is refreshed here on the start path (root is
+  /// already granted when clones were detected before, a clone
+  /// entry is checked, or the non-app toggle is on) so an empty
+  /// cache does not silently disable the fix. When enumeration is
+  /// not possible the reason is logged, never silent.
+  static Future<bool> shouldSkipSystemProxyForClones({
+    required bool accessEnable,
+    required bool acceptMode,
+    required List<String> acceptList,
+    required List<String> rejectList,
+  }) async {
+    if (!system.isAndroid) return false;
+    final sdkInt = await system.version;
+    if (sdkInt < 37) return false;
+    await load();
+    final mayEnumerate =
+        _cloneDetected ||
+        _enabled ||
+        acceptList.any(isCloneKey) ||
+        rejectList.any(isCloneKey);
+    if (mayEnumerate) {
+      final clones = await enumerateClones();
+      if (clones == null && _cloneCache.isNotEmpty) {
+        log('[分身] 枚举失败，使用上次分身缓存(${_cloneCache.length} 个)判断系统代理');
+      }
+    } else if (_cloneCache.isEmpty) {
+      log(
+        '[分身] 分身缓存为空且未检测到分身标记，无法确认分身是否被 VPN 覆盖，'
+        '本次保留系统代理；如有分身软件，请先打开访问控制页授权 root 枚举一次',
+      );
+    }
+    final covered = clonesCoveredByVpn(
+      accessEnable: accessEnable,
+      acceptMode: acceptMode,
+      acceptList: acceptList,
+      rejectList: rejectList,
+      clones: _cloneCache,
+    );
+    if (covered) {
+      log(
+        '[分身] 分身被 VPN 覆盖（缓存 ${_cloneCache.length} 个），'
+        '跳过 VPN HTTP 代理走 TUN（Android 17 跨用户回环受限）',
+      );
+    }
+    return covered;
+  }
+
   static Future<RootRouteResult> stopCloneRoute() async {
     log('[分身] 移除分身 uid 路由规则…');
     final res = await service?.rootCloneRouteStop();
@@ -323,20 +392,6 @@ class RootVpnRoute {
     log('[分身] 移除路由${result.ok ? '成功' : '失败'}: ${result.message}');
     return result;
   }
-}
-
-class CloneApp {
-  final int userId;
-  final String packageName;
-  final int uid;
-
-  const CloneApp({
-    required this.userId,
-    required this.packageName,
-    required this.uid,
-  });
-
-  String get key => '$userId:$packageName';
 }
 
 class RootRouteResult {

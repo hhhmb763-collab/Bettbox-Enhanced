@@ -176,7 +176,8 @@ jobs:
         run: |
           flutter pub get
           dart run build_runner build
-          flutter analyze --no-fatal-infos --no-fatal-warnings lib/plugins/root_vpn_route.dart lib/plugins/service.dart lib/views/other_setting.dart lib/state/global_tasks.dart lib/state/global_params.dart lib/controller.dart lib/views/application_setting.dart
+          flutter analyze --no-fatal-infos --no-fatal-warnings lib/plugins/root_vpn_route.dart lib/plugins/clone_apps.dart lib/plugins/service.dart lib/views/other_setting.dart lib/state/global_tasks.dart lib/state/global_params.dart lib/controller.dart lib/views/application_setting.dart test/plugins/clone_apps_test.dart
+          flutter test test/plugins/clone_apps_test.dart
 
       - name: Build Android arm64 release
         shell: bash

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:bett_box/common/system.dart';
+import 'package:bett_box/enum/enum.dart';
 import 'package:flutter/services.dart';
 
 import '../clash/lib.dart';
@@ -57,7 +58,23 @@ class Service {
       methodChannel.invokeMethod<bool>('coldStartReady');
 
   Future<bool?> startVpn() async {
-    final options = await clashLib?.getAndroidVpnOptions();
+    var options = await clashLib?.getAndroidVpnOptions();
+    if (options != null && options.systemProxy && options.port > 0) {
+      // Android 17 blocks cross-profile loopback: a clone covered
+      // by the VPN cannot reach the 127.0.0.1 HTTP proxy, so skip
+      // setHttpProxy and keep its traffic on the TUN path.
+      final accessControl = options.accessControl;
+      final skip = await RootVpnRoute.shouldSkipSystemProxyForClones(
+        accessEnable: accessControl?.enable ?? false,
+        acceptMode:
+            accessControl?.mode == AccessControlMode.acceptSelected,
+        acceptList: accessControl?.acceptList ?? const [],
+        rejectList: accessControl?.rejectList ?? const [],
+      );
+      if (skip) {
+        options = options.copyWith(systemProxy: false);
+      }
+    }
     return await methodChannel.invokeMethod<bool>('startVpn', {
       'data': json.encode(options),
     });
