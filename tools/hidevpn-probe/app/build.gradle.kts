@@ -44,10 +44,14 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = if (hasReleaseSigning) {
-                signingConfigs.getByName("release")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
             } else {
-                signingConfigs.getByName("debug")
+                logger.warn(
+                    "WARNING: no signing.properties/keystore found; " +
+                        "release APK will be unsigned (debug signing is not used). " +
+                        "Use ./gradlew :app:assembleDebug for a test build.",
+                )
             }
         }
     }

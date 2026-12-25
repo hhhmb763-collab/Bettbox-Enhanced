@@ -146,6 +146,10 @@ public class MainActivity extends Activity {
 
     private void registerNetworkCallback() {
         if (connectivityManager == null) return;
+        callbackVpnSeen = false;
+        synchronized (callbackEvents) {
+            callbackEvents.clear();
+        }
         if (!callbackRegistered) {
             networkCallback = createCallback("default");
             try {
@@ -243,21 +247,14 @@ public class MainActivity extends Activity {
         Log.i(TAG, "callback: " + event);
         runOnUiThread(() -> {
             if (!isFinishing()) {
-                runChecks(false);
+                runChecks();
             }
         });
     }
 
-    private void runChecks() {
-        runChecks(true);
-    }
-
     @SuppressWarnings("deprecation")
-    private void runChecks(boolean resetCallbackFlag) {
+    private void runChecks() {
         if (reportView == null || connectivityManager == null) return;
-        if (resetCallbackFlag) {
-            callbackVpnSeen = false;
-        }
 
         Report report = new Report();
         StringBuilder b = report.body;
@@ -408,7 +405,7 @@ public class MainActivity extends Activity {
                 .append(report.javaVpnNetworkInfo ? "DETECTED" : "none").append('\n');
         out.append("  Java NetworkInterface: ")
                 .append(report.javaVpnInterface ? "DETECTED" : "none").append('\n');
-        out.append("  callbacks: ")
+        out.append("  callbacks (since registration): ")
                 .append(callbackVpnSeen ? "DETECTED" : "none").append('\n');
         out.append("  Procfs/sysfs interfaces (Java read): ")
                 .append(report.filesystemVpnInterface ? "DETECTED" : "none").append('\n');
