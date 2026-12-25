@@ -15,7 +15,7 @@ Java_io_github_hhhmb763collab_hidevpnprobe_MainActivity_nativeGetIfAddrs(
         jobjectArray result = (*env)->NewObjectArray(env, 1, stringClass, NULL);
         if (result == NULL) return NULL;
         char message[160];
-        snprintf(message, sizeof(message), "<getifaddrs failed: errno=%d %s>",
+        snprintf(message, sizeof(message), "<getifaddrs 调用失败：errno=%d %s>",
                  errno, strerror(errno));
         jstring value = (*env)->NewStringUTF(env, message);
         if (value != NULL) {
