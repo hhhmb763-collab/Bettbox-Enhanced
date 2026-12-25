@@ -113,15 +113,15 @@ public class MainActivity extends Activity {
         root.setPadding(padding, padding, padding, padding);
 
         TextView header = new TextView(this);
-        header.setText("HideVpn Probe " + APP_VERSION);
+        header.setText("隐藏 VPN 检测器 " + APP_VERSION);
         header.setTextSize(20f);
         header.setPadding(0, 0, 0, dp(8));
         root.addView(header);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("用法：先启动 VPN，不加 LSPosed 作用域运行并点“保存基线”；"
-                + "再把本 App 加入 Bettbox 隐藏 VPN 作用域，强停后重开。"
-                + "结果和基线对比直接显示在下方。");
+        subtitle.setText("用法：先连上 VPN，先别在 LSPosed 里勾选本 App，跑一次并点“保存基线”；"
+                + "再到 LSPosed 里把本 App 加进 Bettbox 隐藏 VPN 的作用域，强停后重新打开。"
+                + "下面会直接显示检测结果和基线对比。");
         subtitle.setTextSize(13f);
         subtitle.setPadding(0, 0, 0, dp(8));
         root.addView(subtitle);
@@ -130,14 +130,14 @@ public class MainActivity extends Activity {
         buttons.setOrientation(LinearLayout.HORIZONTAL);
 
         Button run = new Button(this);
-        run.setText("Run checks / 运行检测");
+        run.setText("重新检测");
         run.setAllCaps(false);
         run.setOnClickListener(view -> runChecks());
         buttons.addView(run, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         Button copy = new Button(this);
-        copy.setText("Copy / 复制报告");
+        copy.setText("复制报告");
         copy.setAllCaps(false);
         copy.setOnClickListener(view -> copyReport());
         buttons.addView(copy, new LinearLayout.LayoutParams(
@@ -148,14 +148,14 @@ public class MainActivity extends Activity {
         baselineButtons.setOrientation(LinearLayout.HORIZONTAL);
 
         Button saveBaselineButton = new Button(this);
-        saveBaselineButton.setText("Save baseline / 保存基线");
+        saveBaselineButton.setText("保存基线");
         saveBaselineButton.setAllCaps(false);
         saveBaselineButton.setOnClickListener(view -> saveBaseline());
         baselineButtons.addView(saveBaselineButton, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         Button clearBaselineButton = new Button(this);
-        clearBaselineButton.setText("Clear baseline / 清除基线");
+        clearBaselineButton.setText("清除基线");
         clearBaselineButton.setAllCaps(false);
         clearBaselineButton.setOnClickListener(view -> clearBaseline());
         baselineButtons.addView(clearBaselineButton, new LinearLayout.LayoutParams(
@@ -168,7 +168,7 @@ public class MainActivity extends Activity {
         reportView.setTextSize(12f);
         reportView.setTextIsSelectable(true);
         reportView.setPadding(0, dp(8), 0, 0);
-        reportView.setText("Running checks...");
+        reportView.setText("正在检测...");
         scroll.addView(reportView, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(scroll, new LinearLayout.LayoutParams(
@@ -189,19 +189,19 @@ public class MainActivity extends Activity {
             callbackEvents.clear();
         }
         if (!callbackRegistered) {
-            networkCallback = createCallback("default");
+            networkCallback = createCallback("默认网络");
             try {
                 connectivityManager.registerDefaultNetworkCallback(networkCallback);
                 callbackRegistered = true;
-                recordEvent("default callback registered");
+                recordEvent("默认网络回调已注册");
             } catch (Throwable t) {
                 networkCallback = null;
-                recordEvent("default callback register failed: " + t);
+                recordEvent("默认网络回调注册失败：" + t);
             }
         }
 
         if (!vpnCallbackRegistered) {
-            vpnNetworkCallback = createCallback("vpn-request");
+            vpnNetworkCallback = createCallback("VPN 网络");
             try {
                 NetworkRequest request = new NetworkRequest.Builder()
                         .addTransportType(TRANSPORT_VPN)
@@ -209,10 +209,10 @@ public class MainActivity extends Activity {
                         .build();
                 connectivityManager.registerNetworkCallback(request, vpnNetworkCallback);
                 vpnCallbackRegistered = true;
-                recordEvent("vpn-request callback registered");
+                recordEvent("VPN 网络回调已注册");
             } catch (Throwable t) {
                 vpnNetworkCallback = null;
-                recordEvent("vpn-request callback register failed: " + t);
+                recordEvent("VPN 网络回调注册失败：" + t);
             }
         }
     }
@@ -222,13 +222,13 @@ public class MainActivity extends Activity {
             @Override
             public void onAvailable(Network network) {
                 callbackDataSeen = true;
-                recordEvent(label + " onAvailable " + network);
+                recordEvent(label + "：网络可用了 " + network);
             }
 
             @Override
             public void onLost(Network network) {
                 callbackDataSeen = true;
-                recordEvent(label + " onLost " + network);
+                recordEvent(label + "：网络断开了 " + network);
             }
 
             @Override
@@ -237,7 +237,7 @@ public class MainActivity extends Activity {
                 if (capabilitiesExposeVpn(nc)) {
                     callbackVpnSeen = true;
                 }
-                recordEvent(label + " onCapabilitiesChanged " + network
+                recordEvent(label + "：网络能力变了 " + network
                         + " " + capabilitiesSummary(nc));
             }
 
@@ -247,9 +247,11 @@ public class MainActivity extends Activity {
                 if (lp != null && linkPropertiesExposeCoveredVpn(lp)) {
                     callbackVpnSeen = true;
                 }
-                recordEvent(label + " onLinkPropertiesChanged " + network
-                        + " iface=" + (lp == null ? "null" : lp.getInterfaceName())
-                        + " httpProxy=" + (lp == null ? "null" : lp.getHttpProxy()));
+                recordEvent(label + "：链路信息变了 " + network
+                        + " 网卡=" + (lp == null || lp.getInterfaceName() == null
+                        ? "没有" : lp.getInterfaceName())
+                        + " HTTP 代理=" + (lp == null || lp.getHttpProxy() == null
+                        ? "没有" : lp.getHttpProxy()));
             }
         };
     }
@@ -260,7 +262,7 @@ public class MainActivity extends Activity {
             try {
                 connectivityManager.unregisterNetworkCallback(networkCallback);
             } catch (Throwable t) {
-                Log.w(TAG, "unregister default callback failed", t);
+                Log.w(TAG, "注销默认网络回调失败", t);
             } finally {
                 callbackRegistered = false;
                 networkCallback = null;
@@ -270,7 +272,7 @@ public class MainActivity extends Activity {
             try {
                 connectivityManager.unregisterNetworkCallback(vpnNetworkCallback);
             } catch (Throwable t) {
-                Log.w(TAG, "unregister vpn-request callback failed", t);
+                Log.w(TAG, "注销 VPN 网络回调失败", t);
             } finally {
                 vpnCallbackRegistered = false;
                 vpnNetworkCallback = null;
@@ -285,7 +287,7 @@ public class MainActivity extends Activity {
                 callbackEvents.remove(0);
             }
         }
-        Log.i(TAG, "callback: " + event);
+        Log.i(TAG, "网络回调：" + event);
         runOnUiThread(() -> {
             if (!isFinishing()) {
                 runChecks();
@@ -299,48 +301,48 @@ public class MainActivity extends Activity {
 
         Report report = new Report();
         StringBuilder b = report.body;
-        b.append("probe=").append(APP_VERSION).append('\n');
-        b.append("device=").append(Build.MANUFACTURER).append(' ')
+        b.append("检测器=").append(APP_VERSION).append('\n');
+        b.append("设备=").append(Build.MANUFACTURER).append(' ')
                 .append(Build.MODEL).append('\n');
-        b.append("android=").append(Build.VERSION.RELEASE)
-                .append(" (sdk=").append(Build.VERSION.SDK_INT).append(")\n");
-        b.append("time=").append(new java.util.Date()).append('\n');
-        b.append("usage=start VPN; run unscoped and save baseline; scope this app to HideVpn; "
-                + "force-stop and reopen.\n");
+        b.append("系统=").append(Build.VERSION.RELEASE)
+                .append("（SDK ").append(Build.VERSION.SDK_INT).append("）\n");
+        b.append("时间=").append(new java.util.Date()).append('\n');
+        b.append("用法=先连上 VPN；先在未加作用域时跑一次并点“保存基线”，"
+                + "再把本 App 加进隐藏 VPN 作用域，强停后重新打开。\n");
 
         Network active = connectivityManager.getActiveNetwork();
-        b.append("\n=== Active network ===\n");
+        b.append("\n=== 当前正在用的网络 ===\n");
         if (active == null) {
-            b.append("null\n");
+            b.append("没有\n");
         } else {
-            appendNetwork(b, report, "active", active);
+            appendNetwork(b, report, "当前网络", active);
         }
 
         Network[] allNetworks = new Network[0];
-        b.append("\n=== All networks ===\n");
+        b.append("\n=== 手机里能看到的全部网络 ===\n");
         try {
             Network[] value = connectivityManager.getAllNetworks();
             if (value != null) {
                 allNetworks = value;
             }
         } catch (Throwable t) {
-            b.append("getAllNetworks failed: ").append(t).append('\n');
+            b.append("获取全部网络失败：").append(t).append('\n');
         }
         for (Network network : allNetworks) {
-            appendNetwork(b, report, "network", network);
+            appendNetwork(b, report, "网络", network);
         }
-        b.append("count=").append(allNetworks.length).append('\n');
+        b.append("网络数量=").append(allNetworks.length).append('\n');
 
-        b.append("\n=== Deprecated NetworkInfo ===\n");
+        b.append("\n=== 旧版网络信息（NetworkInfo） ===\n");
         NetworkInfo activeInfo = connectivityManager.getActiveNetworkInfo();
-        appendNetworkInfo(b, report, "active", activeInfo);
+        appendNetworkInfo(b, report, "当前网络", activeInfo);
 
-        b.append("\n=== Java NetworkInterface ===\n");
+        b.append("\n=== Java 网卡列表（NetworkInterface） ===\n");
         try {
             Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
             report.javaInterfaceChecked = true;
             if (interfaces == null) {
-                b.append("null\n");
+                b.append("没拿到列表\n");
             } else {
                 List<String> names = new ArrayList<>();
                 while (interfaces.hasMoreElements()) {
@@ -355,14 +357,14 @@ public class MainActivity extends Activity {
                 }
             }
         } catch (Throwable t) {
-            b.append("error: ").append(t).append('\n');
+            b.append("出错：").append(t).append('\n');
         }
 
         List<String> procNetDev = readProcNetDev();
         List<String> sysNet = readSysNet();
-        b.append("\n=== Procfs /proc/net/dev (read by Java) ===\n")
+        b.append("\n=== 用 Java 直接读 /proc/net/dev ===\n")
                 .append(procNetDev).append('\n');
-        b.append("\n=== Sysfs /sys/class/net (read by Java) ===\n")
+        b.append("\n=== 用 Java 直接读 /sys/class/net ===\n")
                 .append(sysNet).append('\n');
         report.filesystemChecked = !isErrorList(procNetDev) || !isErrorList(sysNet);
 
@@ -376,7 +378,7 @@ public class MainActivity extends Activity {
         }
 
         List<String> nativeIfAddrs = readNativeIfAddrs();
-        b.append("\n=== Native getifaddrs via JNI ===\n")
+        b.append("\n=== 用 JNI 调原生 getifaddrs ===\n")
                 .append(nativeIfAddrs).append('\n');
         report.nativeIfAddrsChecked = !isErrorList(nativeIfAddrs);
         for (String name : nativeIfAddrs) {
@@ -385,7 +387,7 @@ public class MainActivity extends Activity {
             }
         }
 
-        b.append("\n=== VPN-related settings ===\n");
+        b.append("\n=== 和 VPN 有关的系统设置 ===\n");
         for (String key : SETTING_KEYS) {
             String global = readSetting("global", key);
             String secure = readSetting("secure", key);
@@ -398,37 +400,37 @@ public class MainActivity extends Activity {
                     || (system != null && !isErrorValue(system))) {
                 report.javaVpnSettings = true;
             }
-            b.append("Global.").append(key).append('=').append(global).append('\n');
-            b.append("Secure.").append(key).append('=').append(secure).append('\n');
-            b.append("System.").append(key).append('=').append(system).append('\n');
+            b.append("全局设置.").append(key).append('=').append(global).append('\n');
+            b.append("安全设置.").append(key).append('=').append(secure).append('\n');
+            b.append("系统设置.").append(key).append('=').append(system).append('\n');
         }
 
-        b.append("\n=== Network callbacks (last 20) ===\n");
+        b.append("\n=== 网络变化回调（最近 20 条） ===\n");
         List<String> events;
         synchronized (callbackEvents) {
             events = new ArrayList<>(callbackEvents);
         }
         if (events.isEmpty()) {
-            b.append("none yet\n");
+            b.append("暂时没有\n");
         } else {
             for (String event : events) {
                 b.append(event).append('\n');
             }
         }
 
-        b.append("\n=== Default proxy ===\n");
+        b.append("\n=== 系统默认代理 ===\n");
         try {
-            appendProxy(b, report, "default", connectivityManager.getDefaultProxy());
+            appendProxy(b, report, "默认代理", connectivityManager.getDefaultProxy());
             report.httpProxyChecked = true;
         } catch (Throwable t) {
-            b.append("error: ").append(t).append('\n');
+            b.append("出错：").append(t).append('\n');
         }
 
-        b.append("\n=== Java ProxySelector ===\n");
+        b.append("\n=== Java 的代理选择（ProxySelector） ===\n");
         try {
             ProxySelector selector = ProxySelector.getDefault();
             if (selector == null) {
-                b.append("null\n");
+                b.append("没有\n");
                 report.httpProxyChecked = true;
             } else {
                 List<Proxy> proxies = selector.select(URI.create("https://example.com/"));
@@ -444,47 +446,47 @@ public class MainActivity extends Activity {
                 }
             }
         } catch (Throwable t) {
-            b.append("error: ").append(t).append('\n');
+            b.append("出错：").append(t).append('\n');
         }
 
         report.callbackVpn = callbackVpnSeen;
         report.callbacksChecked = callbackDataSeen;
         CoverageSection covered = new CoverageSection();
-        covered.row("NetworkCapabilities",
+        covered.row("网络能力（NetworkCapabilities）",
                 report.capabilitiesChecked, report.javaVpnCapabilities);
-        covered.row("NetworkCapabilities.getCapabilities()",
+        covered.row("能力列表（getCapabilities）",
                 report.capabilitiesListChecked, report.javaCapabilitiesListVpn);
-        covered.row("LinkProperties (interface/addresses/routes)",
+        covered.row("链路信息里的网卡名、地址、路由",
                 report.linkPropertiesChecked, report.javaVpnLinkProperties);
-        covered.row("NetworkInfo",
+        covered.row("旧版网络信息（NetworkInfo）",
                 report.networkInfoChecked, report.javaVpnNetworkInfo);
-        covered.row("Java NetworkInterface",
+        covered.row("Java 网卡列表（NetworkInterface）",
                 report.javaInterfaceChecked, report.javaVpnInterface);
-        covered.row("callbacks (since registration)",
+        covered.row("注册后收到的网络变化回调",
                 report.callbacksChecked, report.callbackVpn);
-        covered.row("settings mention VPN",
+        covered.row("系统设置里是否出现 VPN",
                 report.settingsChecked, report.javaVpnSettings);
 
         CoverageSection additional = new CoverageSection();
-        additional.row("HTTP proxy",
+        additional.row("HTTP 代理",
                 report.httpProxyChecked, report.javaHttpProxy);
-        additional.row("DNS servers (LinkProperties.getDnsServers())",
+        additional.row("DNS 服务器（getDnsServers）",
                 report.dnsChecked, report.javaVpnDns);
-        additional.row("Procfs/sysfs (Java read)",
+        additional.row("直接读 /proc、/sys 里的网卡文件",
                 report.filesystemChecked, report.filesystemVpnInterface);
-        additional.row("Native getifaddrs (JNI)",
+        additional.row("原生网卡列表（JNI getifaddrs）",
                 report.nativeIfAddrsChecked, report.nativeIfAddrsVpn);
 
         StringBuilder out = new StringBuilder();
-        out.append("=== MODULE-COVERED JAVA SURFACES ===\n");
-        out.append("total: ").append(covered.total()).append('\n');
+        out.append("=== 模块应该能隐藏的 Java 检测项 ===\n");
+        out.append("总结果：").append(covered.total()).append('\n');
         out.append(covered.rows);
-        out.append("\n=== ADDITIONAL / UNCOVERED SURFACES ===\n");
-        out.append("total: ").append(additional.total()).append('\n');
+        out.append("\n=== 模块不管、仍可能查出来的检测项 ===\n");
+        out.append("总结果：").append(additional.total()).append('\n');
         out.append(additional.rows);
-        out.append("legend: DETECTED / checked, none / NOT CHECKED\n");
-        out.append("\nThis is a module-coverage probe, not proof that VPN is undetectable.\n");
-        out.append("For independent validation, also run a third-party VPN detector app.\n");
+        out.append("状态说明：查到了 / 查过，没查到 / 没检查\n");
+        out.append("\n这只是看看隐藏模块能挡住哪些检测方式，不能证明 VPN 一定查不出来。\n");
+        out.append("想独立验证，请再用第三方 VPN 检测 App 交叉检查。\n");
         appendBaselineComparison(out, report);
         out.append('\n');
         out.append(testDetails(report));
@@ -503,21 +505,21 @@ public class MainActivity extends Activity {
             StringBuilder b, Report report, String label, Network network) {
         b.append('[').append(label).append("] ").append(network).append('\n');
         appendCapabilities(
-                b, report, "  caps",
+                b, report, "  能力",
                 connectivityManager.getNetworkCapabilities(network));
         appendLinkProperties(
-                b, report, "  link",
+                b, report, "  链路",
                 connectivityManager.getLinkProperties(network));
         appendNetworkInfo(
-                b, report, "  info",
+                b, report, "  旧版信息",
                 connectivityManager.getNetworkInfo(network));
     }
 
     private void appendCapabilities(
             StringBuilder b, Report report, String prefix, NetworkCapabilities nc) {
-        b.append(prefix).append(": ");
+        b.append(prefix).append("：");
         if (nc == null) {
-            b.append("null\n");
+            b.append("没拿到\n");
             return;
         }
         report.capabilitiesChecked = true;
@@ -545,25 +547,25 @@ public class MainActivity extends Activity {
         if (!capabilitiesHasNotVpn) {
             report.javaCapabilitiesListVpn = true;
         }
-        b.append("hasTransport(VPN)=").append(vpnTransport)
-                .append(", hasCapability(NOT_VPN)=").append(notVpn)
-                .append(", getCapabilities() contains NOT_VPN=").append(capabilitiesHasNotVpn)
-                .append(", capabilities=").append(Arrays.toString(capabilities));
+        b.append("有 VPN 传输=").append(vpnTransport)
+                .append("，有 NOT_VPN 能力=").append(notVpn)
+                .append("，能力列表里有 NOT_VPN=").append(capabilitiesHasNotVpn)
+                .append("，能力列表=").append(Arrays.toString(capabilities));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            b.append(", transportInfo=")
+            b.append("，传输信息=")
                     .append(transportInfo == null
-                            ? "null"
+                            ? "没有"
                             : transportInfo.getClass().getName() + " " + transportInfo);
-            b.append(", ownerUid=").append(nc.getOwnerUid());
+            b.append("，所属 UID=").append(nc.getOwnerUid());
         }
-        b.append(", toString=").append(capabilitiesText).append('\n');
+        b.append("，完整内容=").append(capabilitiesText).append('\n');
     }
 
     private void appendLinkProperties(
             StringBuilder b, Report report, String prefix, LinkProperties lp) {
-        b.append(prefix).append(": ");
+        b.append(prefix).append("：");
         if (lp == null) {
-            b.append("null\n");
+            b.append("没拿到\n");
             return;
         }
         report.linkPropertiesChecked = true;
@@ -572,27 +574,27 @@ public class MainActivity extends Activity {
             report.javaVpnLinkProperties = true;
         }
         String interfaceName = lp.getInterfaceName();
-        b.append("interfaceName=").append(interfaceName);
+        b.append("网卡名=").append(interfaceName);
         List<LinkAddress> addresses = lp.getLinkAddresses();
-        b.append(", linkAddresses=").append(addresses);
+        b.append("，地址=").append(addresses);
         List<RouteInfo> routes = lp.getRoutes();
-        b.append(", routes=").append(routes);
+        b.append("，路由=").append(routes);
         try {
             List<InetAddress> dns = lp.getDnsServers();
             report.dnsChecked = true;
-            b.append(", dns=").append(dns);
+            b.append("，DNS=").append(dns);
             if (dnsExposesVpn(dns)) {
                 report.javaVpnDns = true;
             }
         } catch (Throwable t) {
-            b.append(", dns=<error:").append(t.getClass().getSimpleName()).append('>');
+            b.append("，DNS 没读出来：").append(t.getClass().getSimpleName());
         }
         ProxyInfo httpProxy = lp.getHttpProxy();
-        b.append(", httpProxy=").append(describeProxy(httpProxy));
+        b.append("，HTTP 代理=").append(describeProxy(httpProxy));
         if (httpProxy != null) {
             report.javaHttpProxy = true;
         }
-        b.append(", toString=").append(lp).append('\n');
+        b.append("，完整内容=").append(lp).append('\n');
     }
 
     /** Signals HideVpnModule clears; DNS and HTTP proxy are reported as uncovered. */
@@ -625,7 +627,7 @@ public class MainActivity extends Activity {
 
     private static void appendProxy(
             StringBuilder b, Report report, String prefix, ProxyInfo proxy) {
-        b.append(prefix).append(": ").append(describeProxy(proxy));
+        b.append(prefix).append("：").append(describeProxy(proxy));
         if (proxy != null) {
             report.javaHttpProxy = true;
         }
@@ -633,20 +635,20 @@ public class MainActivity extends Activity {
     }
 
     private static String describeProxy(ProxyInfo proxy) {
-        if (proxy == null) return "null";
-        return "host=" + proxy.getHost()
-                + ", port=" + proxy.getPort()
-                + ", exclusions=" + Arrays.toString(proxy.getExclusionList())
-                + ", valid=" + proxy.isValid()
-                + ", toString=" + proxy;
+        if (proxy == null) return "没有";
+        return "主机=" + proxy.getHost()
+                + "，端口=" + proxy.getPort()
+                + "，排除项=" + Arrays.toString(proxy.getExclusionList())
+                + "，有效=" + proxy.isValid()
+                + "，完整内容=" + proxy;
     }
 
     @SuppressWarnings("deprecation")
     private void appendNetworkInfo(
             StringBuilder b, Report report, String prefix, NetworkInfo info) {
-        b.append(prefix).append(": ");
+        b.append(prefix).append("：");
         if (info == null) {
-            b.append("null\n");
+            b.append("没拿到\n");
             return;
         }
         report.networkInfoChecked = true;
@@ -660,11 +662,11 @@ public class MainActivity extends Activity {
                 && subtypeName.toLowerCase(Locale.ROOT).contains("vpn"))) {
             report.javaVpnNetworkInfo = true;
         }
-        b.append("type=").append(type)
-                .append(", typeName=").append(typeName)
-                .append(", state=").append(info.getState())
-                .append(", subtypeName=").append(subtypeName)
-                .append(", toString=").append(info).append('\n');
+        b.append("类型=").append(type)
+                .append("，类型名=").append(typeName)
+                .append("，状态=").append(info.getState())
+                .append("，子类型名=").append(subtypeName)
+                .append("，完整内容=").append(info).append('\n');
     }
 
     private String readSetting(String namespace, String key) {
@@ -677,7 +679,7 @@ public class MainActivity extends Activity {
             }
             return Settings.System.getString(getContentResolver(), key);
         } catch (Throwable t) {
-            return "<error:" + t.getClass().getSimpleName() + ">";
+            return "<设置读取失败：" + t.getClass().getSimpleName() + ">";
         }
     }
 
@@ -696,7 +698,7 @@ public class MainActivity extends Activity {
                 }
             }
         } catch (Throwable t) {
-            names.add("<error: " + t.getClass().getSimpleName() + ">");
+            names.add("<读取失败：" + t.getClass().getSimpleName() + ">");
         }
         Collections.sort(names);
         return names;
@@ -712,7 +714,7 @@ public class MainActivity extends Activity {
                 }
             }
         } catch (Throwable t) {
-            names.add("<error: " + t.getClass().getSimpleName() + ">");
+            names.add("<读取失败：" + t.getClass().getSimpleName() + ">");
         }
         Collections.sort(names);
         return names;
@@ -721,13 +723,13 @@ public class MainActivity extends Activity {
     private static List<String> readNativeIfAddrs() {
         List<String> names = new ArrayList<>();
         if (!NATIVE_LOADED) {
-            names.add("<native library not loaded>");
+            names.add("<原生库没加载上>");
             return names;
         }
         try {
             String[] values = nativeGetIfAddrs();
             if (values == null) {
-                names.add("<native returned null>");
+                names.add("<原生接口返回空>");
             } else {
                 for (String value : values) {
                     if (value != null) {
@@ -736,7 +738,7 @@ public class MainActivity extends Activity {
                 }
             }
         } catch (Throwable t) {
-            names.add("<native error: " + t.getClass().getSimpleName() + ">");
+            names.add("<原生调用出错：" + t.getClass().getSimpleName() + ">");
         }
         Set<String> unique = new LinkedHashSet<>(names);
         List<String> sorted = new ArrayList<>(unique);
@@ -745,12 +747,12 @@ public class MainActivity extends Activity {
     }
 
     private static String capabilitiesSummary(NetworkCapabilities nc) {
-        if (nc == null) return "null";
-        String summary = "hasTransport(VPN)=" + nc.hasTransport(TRANSPORT_VPN)
-                + " hasCapability(NOT_VPN)=" + nc.hasCapability(CAP_NOT_VPN)
-                + " capsHasNotVpn=" + contains(nc.getCapabilities(), CAP_NOT_VPN);
+        if (nc == null) return "没拿到";
+        String summary = "有 VPN 传输=" + nc.hasTransport(TRANSPORT_VPN)
+                + " 有 NOT_VPN 能力=" + nc.hasCapability(CAP_NOT_VPN)
+                + " 能力列表里有 NOT_VPN=" + contains(nc.getCapabilities(), CAP_NOT_VPN);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            summary += " ownerUid=" + nc.getOwnerUid();
+            summary += " 所属 UID=" + nc.getOwnerUid();
         }
         return summary;
     }
@@ -789,8 +791,8 @@ public class MainActivity extends Activity {
     }
 
     private static String stateLabel(boolean checked, boolean detected) {
-        if (!checked) return "NOT CHECKED";
-        return detected ? "DETECTED" : "checked, none";
+        if (!checked) return "没检查";
+        return detected ? "查到了" : "查过，没查到";
     }
 
     private static boolean isErrorList(List<String> values) {
@@ -799,7 +801,7 @@ public class MainActivity extends Activity {
     }
 
     private static boolean isErrorValue(String value) {
-        return value != null && value.startsWith("<error:");
+        return value != null && value.startsWith("<设置读取失败：");
     }
 
     private static int stateCode(boolean checked, boolean detected) {
@@ -808,15 +810,15 @@ public class MainActivity extends Activity {
     }
 
     private static String stateCodeLabel(int code) {
-        if (code == 2) return "DETECTED";
-        if (code == 1) return "checked, none";
-        return "NOT CHECKED";
+        if (code == 2) return "查到了";
+        if (code == 1) return "查过，没查到";
+        return "没检查";
     }
 
     private void saveBaseline() {
         Report report = lastReportData;
         if (report == null) {
-            Toast.makeText(this, "Run checks first", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "先点一次“重新检测”", Toast.LENGTH_SHORT).show();
             return;
         }
         getSharedPreferences(BASELINE_PREFS, MODE_PRIVATE)
@@ -846,65 +848,65 @@ public class MainActivity extends Activity {
                 .putInt("nativeIfAddrs",
                         stateCode(report.nativeIfAddrsChecked, report.nativeIfAddrsVpn))
                 .apply();
-        Toast.makeText(this, "Baseline saved", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "基线已保存", Toast.LENGTH_SHORT).show();
     }
 
     private void clearBaseline() {
         getSharedPreferences(BASELINE_PREFS, MODE_PRIVATE).edit().clear().apply();
-        Toast.makeText(this, "Baseline cleared", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "基线已清除", Toast.LENGTH_SHORT).show();
     }
 
     private void appendBaselineComparison(StringBuilder out, Report report) {
         SharedPreferences prefs = getSharedPreferences(BASELINE_PREFS, MODE_PRIVATE);
         if (!prefs.getBoolean("saved", false)) {
-            out.append("\n=== BASELINE COMPARISON ===\n")
-                    .append("no baseline saved; run unscoped and tap Save baseline first\n");
+            out.append("\n=== 和基线对比 ===\n")
+                    .append("还没保存基线。先在未加作用域时跑一次，再点“保存基线”。\n");
             return;
         }
-        out.append("\n=== BASELINE COMPARISON ===\n");
-        out.append("saved_at=").append(new java.util.Date(prefs.getLong("time", 0L)))
+        out.append("\n=== 和基线对比 ===\n");
+        out.append("基线保存时间=").append(new java.util.Date(prefs.getLong("time", 0L)))
                 .append('\n');
-        appendComparison(out, "NetworkCapabilities",
+        appendComparison(out, "网络能力（NetworkCapabilities）",
                 prefs.getInt("capabilities", 0),
                 stateCode(report.capabilitiesChecked, report.javaVpnCapabilities));
-        appendComparison(out, "NetworkCapabilities.getCapabilities()",
+        appendComparison(out, "能力列表（getCapabilities）",
                 prefs.getInt("capabilitiesList", 0),
                 stateCode(report.capabilitiesListChecked, report.javaCapabilitiesListVpn));
-        appendComparison(out, "LinkProperties (interface/addresses/routes)",
+        appendComparison(out, "链路信息里的网卡名、地址、路由",
                 prefs.getInt("linkProperties", 0),
                 stateCode(report.linkPropertiesChecked, report.javaVpnLinkProperties));
-        appendComparison(out, "NetworkInfo",
+        appendComparison(out, "旧版网络信息（NetworkInfo）",
                 prefs.getInt("networkInfo", 0),
                 stateCode(report.networkInfoChecked, report.javaVpnNetworkInfo));
-        appendComparison(out, "Java NetworkInterface",
+        appendComparison(out, "Java 网卡列表（NetworkInterface）",
                 prefs.getInt("javaInterface", 0),
                 stateCode(report.javaInterfaceChecked, report.javaVpnInterface));
-        appendComparison(out, "callbacks",
+        appendComparison(out, "注册后收到的网络变化回调",
                 prefs.getInt("callbacks", 0),
                 stateCode(report.callbacksChecked, report.callbackVpn));
-        appendComparison(out, "settings",
+        appendComparison(out, "系统设置里是否出现 VPN",
                 prefs.getInt("settings", 0),
                 stateCode(report.settingsChecked, report.javaVpnSettings));
-        appendComparison(out, "HTTP proxy",
+        appendComparison(out, "HTTP 代理",
                 prefs.getInt("httpProxy", 0),
                 stateCode(report.httpProxyChecked, report.javaHttpProxy));
-        appendComparison(out, "DNS",
+        appendComparison(out, "DNS 服务器",
                 prefs.getInt("dns", 0),
                 stateCode(report.dnsChecked, report.javaVpnDns));
-        appendComparison(out, "Procfs/sysfs",
+        appendComparison(out, "直接读 /proc、/sys 里的网卡文件",
                 prefs.getInt("filesystem", 0),
                 stateCode(report.filesystemChecked, report.filesystemVpnInterface));
-        appendComparison(out, "native getifaddrs",
+        appendComparison(out, "原生网卡列表（JNI getifaddrs）",
                 prefs.getInt("nativeIfAddrs", 0),
                 stateCode(report.nativeIfAddrsChecked, report.nativeIfAddrsVpn));
-        out.append("legend=baseline -> current; DETECTED / checked, none / NOT CHECKED\n");
+        out.append("状态说明：基线 → 当前；查到了 / 查过，没查到 / 没检查\n");
     }
 
     private static void appendComparison(
             StringBuilder out, String name, int baseline, int current) {
-        out.append("  ").append(name).append(": ")
+        out.append("  ").append(name).append("：")
                 .append(stateCodeLabel(baseline))
-                .append(" -> ")
+                .append(" → ")
                 .append(stateCodeLabel(current))
                 .append('\n');
     }
@@ -915,7 +917,7 @@ public class MainActivity extends Activity {
                 (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         if (clipboard == null) return;
         clipboard.setPrimaryClip(ClipData.newPlainText("HideVpnProbe", lastReport));
-        Toast.makeText(this, "Report copied", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "报告已复制", Toast.LENGTH_SHORT).show();
     }
 
     private static void logReport(String report) {
@@ -936,16 +938,16 @@ public class MainActivity extends Activity {
                 checkedCount++;
                 if (found) detected = true;
             }
-            rows.append("  ").append(label).append(": ")
+            rows.append("  ").append(label).append("：")
                     .append(stateLabel(checked, found)).append('\n');
         }
 
         String total() {
             if (detected) {
-                return "DETECTED (" + checkedCount + "/" + rowCount + " checked)";
+                return "查到了（查了 " + checkedCount + "/" + rowCount + " 项）";
             }
-            if (checkedCount == rowCount) return "checked, none";
-            return "INCOMPLETE (" + checkedCount + "/" + rowCount + " checked)";
+            if (checkedCount == rowCount) return "查过，没查到";
+            return "没查全（查了 " + checkedCount + "/" + rowCount + " 项）";
         }
     }
 
