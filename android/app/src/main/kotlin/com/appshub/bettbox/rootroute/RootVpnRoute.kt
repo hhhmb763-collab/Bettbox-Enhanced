@@ -28,7 +28,13 @@ import java.util.concurrent.TimeUnit
 object RootVpnRoute {
     private const val TAG = "RootVpnRoute"
     private const val PRIORITY = "8000"
-    private const val CLONE_PRIORITY = "8001"
+    // Clone rules sit at 1000: below netd's 10000+ rules and below
+    // any OEM per-user (ColorOS clone) rule in the 5000-9000 range
+    // that could intercept user-999 traffic before 8001. The rule
+    // only matches clone uids on iif lo, so main-user VPN and the
+    // non-app rule are unaffected.
+    private const val CLONE_PRIORITY = "1000"
+    private const val LEGACY_CLONE_PRIORITY = "8001"
     private const val UID_RANGE = "0-9999"
     private const val FALLBACK_TABLE = "2026"
     private const val VPN_IPV4 = "198.51.100.1"
@@ -39,24 +45,42 @@ object RootVpnRoute {
     }
 
     fun checkRoot(): Result {
-        val res = runSu("id", timeoutSec = 20)
+        val res = runSu("id; echo ---; getprop ro.product.model; getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.oplus.version.base; getprop ro.build.display.id", timeoutSec = 20)
         return when {
             res == null -> Result(false, "su not found or timed out")
             res.first == 0 && res.second.contains("uid=0") ->
-                Result(true, res.second.trim())
-            else -> Result(false, "root denied: ${res.second.trim()}")
+                Result(true, "[exit=${res.first}]\n${res.second.trim()}")
+            else -> Result(false, "[exit=${res.first}] root denied:\n${res.second.trim()}")
         }
     }
 
     fun start(): Result {
-        val res = runSuScript(startScript(listOf(UID_RANGE), PRIORITY, "0"), timeoutSec = 30)
-            ?: return Result(false, "su not found or timed out")
-        Log.i(TAG, "start exit=${res.first} out=${res.second}")
+        val res = runSuScript(
+            startScript(listOf(UID_RANGE), PRIORITY, listOf("0"), "非App进程路由"),
+            timeoutSec = 60,
+        ) ?: return Result(false, "su not found or timed out")
+        Log.i(TAG, "start exit=${res.first}")
         if (res.first != 0) {
-            runSuScript(cleanupScript(), timeoutSec = 20)
-            return Result(false, res.second.trim().ifEmpty { "ip rule failed" })
+            val cleanup = runSuScript(cleanupScript(), timeoutSec = 20)
+            return Result(
+                false,
+                "[exit=${res.first}]\n${res.second.trim()}\n[cleanup exit=${cleanup?.first}]\n${cleanup?.second?.trim() ?: ""}",
+            )
         }
-        return Result(true, res.second.trim().ifEmpty { "route added" })
+        return Result(true, "[exit=${res.first}]\n${res.second.trim()}")
+    }
+
+    /**
+     * Full diagnostic snapshot without changing any route: device,
+     * complete ip rule tables, TUN state, per-uid route checks,
+     * DNS settings and firewall OUTPUT rules. Output is returned
+     * untruncated for the diagnostic log/report.
+     */
+    fun diagnose(uids: List<Int>): Result {
+        val allUids = (listOf(0, android.os.Process.myUid()) + uids).distinct()
+        val res = runSuScript(diagnoseScript(allUids), timeoutSec = 60)
+            ?: return Result(false, "su not found or timed out")
+        return Result(res.first == 0, "[exit=${res.first}]\n${res.second.trim()}")
     }
 
     /**
@@ -86,23 +110,34 @@ object RootVpnRoute {
     /** Routes the given clone app uids into the running VPN TUN. */
     fun startClone(uids: List<Int>): Result {
         if (uids.isEmpty()) return Result(true, "no clone uids to route")
-        val ranges = uids.distinct().map { "$it-$it" }
+        val distinct = uids.distinct()
+        val ranges = distinct.map { "$it-$it" }
         val res = runSuScript(
-            startScript(ranges, CLONE_PRIORITY, uids.first().toString()),
-            timeoutSec = 30,
+            startScript(
+                ranges,
+                CLONE_PRIORITY,
+                distinct.map { it.toString() },
+                "分身路由",
+            ),
+            timeoutSec = 60,
         ) ?: return Result(false, "su not found or timed out")
-        Log.i(TAG, "startClone exit=${res.first} out=${res.second}")
+        Log.i(TAG, "startClone exit=${res.first}")
         if (res.first != 0) {
-            runSuScript(cleanupPriorityScript(CLONE_PRIORITY), timeoutSec = 20)
-            return Result(false, res.second.trim().ifEmpty { "clone ip rule failed" })
+            val cleanup = runSuScript(cloneCleanupScript(), timeoutSec = 20)
+            return Result(
+                false,
+                "[exit=${res.first}]\n${res.second.trim()}\n[cleanup exit=${cleanup?.first}]\n${cleanup?.second?.trim() ?: ""}",
+            )
         }
-        return Result(true, res.second.trim().ifEmpty { "clone route added" })
+        return Result(true, "[exit=${res.first}]\n${res.second.trim()}")
     }
 
     fun stopClone(): Result {
-        val res = runSuScript(cleanupPriorityScript(CLONE_PRIORITY), timeoutSec = 20)
-            ?: return Result(false, "su not found or timed out")
-        return Result(res.first == 0, res.second.trim().ifEmpty { "clone route removed" })
+        val res = runSuScript(
+            cloneCleanupScript() + "\necho '--- ip rule after clone cleanup ---'\nip rule show",
+            timeoutSec = 20,
+        ) ?: return Result(false, "su not found or timed out")
+        return Result(res.first == 0, "[exit=${res.first}]\n${res.second.trim()}")
     }
 
     /**
@@ -117,22 +152,28 @@ object RootVpnRoute {
               echo "vpn running, keep rule"
               exit 0
             fi
-            if ip rule show 2>/dev/null | grep -qE "uidrange $UID_RANGE|^[[:space:]]*$CLONE_PRIORITY:"; then
+            if ip rule show 2>/dev/null | grep -qE "uidrange $UID_RANGE|^[[:space:]]*($CLONE_PRIORITY|$LEGACY_CLONE_PRIORITY):"; then
               $cleanup
+              ${cloneCleanupScript()}
             else
               echo "no stale rule"
             fi
+            echo "--- ip rule ---"
+            ip rule show
         """.trimIndent()
         val res = runSuScript(script, timeoutSec = 20)
             ?: return Result(false, "su not found or timed out")
-        return Result(res.first == 0, res.second.trim())
+        return Result(res.first == 0, "[exit=${res.first}]\n${res.second.trim()}")
     }
 
     fun stop(): Result {
-        val res = runSuScript(cleanupScript() + "\n" + cleanupPriorityScript(CLONE_PRIORITY), timeoutSec = 20)
-            ?: return Result(false, "su not found or timed out")
-        Log.i(TAG, "stop exit=${res.first} out=${res.second}")
-        return Result(res.first == 0, res.second.trim().ifEmpty { "route removed" })
+        val res = runSuScript(
+            cleanupScript() + "\n" + cloneCleanupScript() +
+                "\necho '--- ip rule after cleanup ---'\nip rule show\necho '--- ip -6 rule after cleanup ---'\nip -6 rule show",
+            timeoutSec = 20,
+        ) ?: return Result(false, "su not found or timed out")
+        Log.i(TAG, "stop exit=${res.first}")
+        return Result(res.first == 0, "[exit=${res.first}]\n${res.second.trim()}")
     }
 
     /** Shared su runner for RootAutoLaunch. */
@@ -208,16 +249,39 @@ object RootVpnRoute {
         echo cleaned
     """.trimIndent()
 
-    private fun startScript(ranges: List<String>, priority: String, verifyUid: String): String {
+    /** Clone cleanup covers the current and the legacy priority. */
+    private fun cloneCleanupScript(): String =
+        cleanupPriorityScript(CLONE_PRIORITY) + "\n" +
+            cleanupPriorityScript(LEGACY_CLONE_PRIORITY)
+
+    private fun startScript(
+        ranges: List<String>,
+        priority: String,
+        verifyUids: List<String>,
+        label: String,
+    ): String {
         val addRules = ranges.joinToString("\n") { range ->
             "ip rule add priority $priority iif lo uidrange $range lookup \"\$TABLE\" || exit 23"
         }
         val addRules6 = ranges.joinToString("\n") { range ->
             "ip -6 rule add priority $priority iif lo uidrange $range lookup \"\$TABLE6\" 2>/dev/null || echo \"warn: ipv6 rule failed for $range\""
         }
-        val cleanup = if (priority == PRIORITY) cleanupScript() else cleanupPriorityScript(priority)
+        val cleanup = if (priority == PRIORITY) cleanupScript() else cloneCleanupScript()
+        val verify = verifyUids.joinToString("\n") { uid ->
+            """
+            R=${'$'}(ip route get 8.8.8.8 uid $uid 2>&1 | head -n 1)
+            echo "verify uid=$uid route: ${'$'}R"
+            case "${'$'}R" in *"dev ${'$'}TUN"*) echo "verify uid=$uid OK";; *) echo "verify uid=$uid FAIL: not via ${'$'}TUN"; FAIL=1;; esac
+            echo "verify uid=$uid dns-route: ${'$'}(ip route get 223.5.5.5 uid $uid 2>&1 | head -n 1)"
+            """.trimIndent()
+        }
         return """
         set -u
+        echo "===== $label: 添加前路由全景 ====="
+        echo "--- ip rule (before) ---"
+        ip rule show 2>&1
+        echo "--- ip -6 rule (before) ---"
+        ip -6 rule show 2>&1
         $cleanup
 
         # Wait for the VPN TUN to come up (VPN start is async).
@@ -230,22 +294,23 @@ object RootVpnRoute {
           sleep 0.2
         done
         if [ -z "${'$'}TUN" ]; then
-          # Fallback: a tun device with a default route in some table.
           TUN=${'$'}(ip -o link show 2>/dev/null | awk -F': ' '{print ${'$'}2}' | grep -E '^tun[0-9]+' | head -n 1)
         fi
         if [ -z "${'$'}TUN" ]; then
-          echo "VPN TUN interface not found; is the VPN running?"
+          echo "FAIL: VPN TUN interface not found; is the VPN running?"
+          echo "--- ip -o addr ---"
+          ip -o addr show 2>&1
+          echo "--- ip -o link ---"
+          ip -o link show 2>&1
           exit 21
         fi
         echo "tun=${'$'}TUN"
+        echo "--- tun addr/link ---"
+        ip addr show dev "${'$'}TUN" 2>&1
+        ip -s link show dev "${'$'}TUN" 2>&1
 
-        # Discover Android's VPN routing table: the table whose
-        # default route goes via the TUN, else the table Android
-        # already uses for app uidranges into the VPN.
-        # Android names the VPN table after the TUN device itself,
-        # but the table may lag the interface by a moment on first
-        # start, so wait for its default route instead of guessing
-        # another table (a wrong table silently routes direct).
+        # Discover Android's VPN routing table (named after the TUN);
+        # wait for its default route, else fall back to our table.
         TABLE=""
         i=0
         while [ ${'$'}i -lt 25 ]; do
@@ -258,17 +323,27 @@ object RootVpnRoute {
         done
         if [ -z "${'$'}TABLE" ]; then
           TABLE=$FALLBACK_TABLE
-          ip route replace default dev "${'$'}TUN" table ${'$'}TABLE || { echo "fallback route failed"; ip route show table all 2>/dev/null | grep -E "dev ${'$'}TUN" | head -n 5; exit 22; }
+          ip route replace default dev "${'$'}TUN" table ${'$'}TABLE || { echo "FAIL: fallback route failed"; ip route show table all 2>&1 | grep -E "dev ${'$'}TUN" | head -n 20; exit 22; }
           echo "using fallback table ${'$'}TABLE"
         else
           echo "vpn table=${'$'}TABLE"
         fi
+        echo "--- vpn table routes ---"
+        ip route show table "${'$'}TABLE" 2>&1
 
+        echo "===== $label: 添加规则 priority=$priority ranges=${ranges.joinToString(",")} ====="
         $addRules
-        ip rule show | grep -E "^[[:space:]]*$priority:" || exit 24
+        echo "--- ip rule (after) ---"
+        ip rule show 2>&1
         echo "ipv4 uidrange ${ranges.joinToString(",")} -> table ${'$'}TABLE via ${'$'}TUN"
-        echo "verify: ${'$'}(ip route get 8.8.8.8 uid $verifyUid 2>&1 | head -n 1)"
-        ip route get 8.8.8.8 uid $verifyUid 2>/dev/null | grep -q "dev ${'$'}TUN" || { echo "verify failed: uid $verifyUid not routed via ${'$'}TUN"; exit 25; }
+
+        echo "===== $label: 逐 uid 校验 ====="
+        FAIL=0
+        $verify
+        if [ "${'$'}FAIL" != "0" ]; then
+          echo "FAIL: 有 uid 未经 ${'$'}TUN，见上面 verify 行；检查 ip rule 中 priority<$priority 的规则是否截走流量"
+          exit 25
+        fi
 
         # IPv6 only when the VPN TUN really carries IPv6.
         if ip -6 -o addr show dev "${'$'}TUN" 2>/dev/null | grep -qi '$VPN_IPV6'; then
@@ -279,9 +354,78 @@ object RootVpnRoute {
           fi
           $addRules6
           echo "ipv6 uidrange ${ranges.joinToString(",")} -> table ${'$'}TABLE6 via ${'$'}TUN"
+          echo "--- ip -6 rule (after) ---"
+          ip -6 rule show 2>&1
         else
           echo "vpn ipv6 not present, ipv4 only"
         fi
+        echo "===== $label: DNS 与防火墙 ====="
+        ${dnsDiagScript()}
+        ${firewallDiagScript()}
+        echo "===== $label: 完成 OK ====="
+        exit 0
+        """.trimIndent()
+    }
+
+    private fun dnsDiagScript(): String = """
+        echo "--- DNS settings ---"
+        echo "private_dns_mode=${'$'}(settings get global private_dns_mode 2>/dev/null)"
+        echo "private_dns_specifier=${'$'}(settings get global private_dns_specifier 2>/dev/null)"
+        getprop 2>/dev/null | grep -iE 'dns' | head -n 20
+        echo "--- resolv.conf ---"
+        cat /etc/resolv.conf 2>&1 | head -n 10
+    """.trimIndent()
+
+    private fun firewallDiagScript(): String = """
+        echo "--- iptables OUTPUT (owner/999/REJECT/DROP) ---"
+        iptables -S OUTPUT 2>&1 | grep -iE 'owner|999|REJECT|DROP' | head -n 40
+        echo "--- iptables mangle OUTPUT (owner/999) ---"
+        iptables -t mangle -S OUTPUT 2>&1 | grep -iE 'owner|999' | head -n 40
+        echo "--- ip6tables OUTPUT (owner/999/REJECT/DROP) ---"
+        ip6tables -S OUTPUT 2>&1 | grep -iE 'owner|999|REJECT|DROP' | head -n 40
+    """.trimIndent()
+
+    private fun diagnoseScript(uids: List<Int>): String {
+        val checks = uids.joinToString("\n") { uid ->
+            """
+            echo "route uid=$uid: ${'$'}(ip route get 8.8.8.8 uid $uid 2>&1 | head -n 1)"
+            echo "dns-route uid=$uid: ${'$'}(ip route get 223.5.5.5 uid $uid 2>&1 | head -n 1)"
+            """.trimIndent()
+        }
+        return """
+        set -u
+        echo "===== 诊断快照 ====="
+        echo "time=${'$'}(date '+%Y-%m-%d %H:%M:%S %Z' 2>/dev/null)"
+        echo "model=${'$'}(getprop ro.product.model) android=${'$'}(getprop ro.build.version.release) sdk=${'$'}(getprop ro.build.version.sdk)"
+        echo "coloros=${'$'}(getprop ro.oplus.version.base) display=${'$'}(getprop ro.build.display.id)"
+        id
+        echo "--- ip rule ---"
+        ip rule show 2>&1
+        echo "--- ip -6 rule ---"
+        ip -6 rule show 2>&1
+        echo "--- tun interfaces ---"
+        ip -o addr show 2>&1 | grep -E 'tun|$VPN_IPV4' || echo "no tun addr found"
+        ip -o link show 2>&1 | grep -E 'tun' || echo "no tun link found"
+        TUN=${'$'}(ip -o addr show 2>/dev/null | grep -w '$VPN_IPV4' | awk '{print ${'$'}2}' | head -n 1)
+        if [ -n "${'$'}TUN" ]; then
+          echo "tun=${'$'}TUN"
+          ip addr show dev "${'$'}TUN" 2>&1
+          ip -s link show dev "${'$'}TUN" 2>&1
+          echo "--- vpn table routes ---"
+          ip route show table "${'$'}TUN" 2>&1
+        else
+          echo "VPN TUN not present (VPN not running?)"
+        fi
+        echo "===== 逐 uid 路由校验 (uid 0 / 本应用 / 分身) ====="
+        $checks
+        echo "===== DNS ====="
+        ${dnsDiagScript()}
+        echo "--- DNS 解析测试 (root uid 0 路径) ---"
+        nslookup www.baidu.com 223.5.5.5 2>&1 | head -n 15 || echo "nslookup unavailable/failed exit=${'$'}?"
+        ping -c 1 -W 2 223.5.5.5 2>&1 | head -n 5 || echo "ping 223.5.5.5 failed exit=${'$'}?"
+        echo "===== 防火墙 ====="
+        ${firewallDiagScript()}
+        echo "===== 诊断快照完成 ====="
         exit 0
         """.trimIndent()
     }

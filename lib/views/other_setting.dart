@@ -82,11 +82,11 @@ class RootVpnRouteLogItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final zh = Localizations.localeOf(context).languageCode == 'zh';
     return ListItem(
-      title: Text(zh ? '非App进程日志' : 'Non-app processes log'),
+      title: Text(zh ? '诊断日志（非App/分身）' : 'Diagnostic log'),
       subtitle: Text(
         zh
-            ? '单独记录这个功能的开关、root 检测和路由添加结果，不和核心日志混在一起，可复制导出排查问题。'
-            : 'Separate log for this feature only: toggle, root check and routing results. Copy or export to diagnose.',
+            ? '记录每次启动/停止的模式、名单、root 命令完整输出、路由表和逐 uid 校验。遇到问题点「诊断并复制报告」发回即可定位。'
+            : 'Full start/stop diagnostics: mode, lists, root output, rule tables, per-uid checks. Copy the report to diagnose.',
       ),
       onTap: () {
         Navigator.of(context).push(
@@ -107,8 +107,24 @@ class RootVpnRouteLogPage extends StatelessWidget {
     final zh = Localizations.localeOf(context).languageCode == 'zh';
     return Scaffold(
       appBar: AppBar(
-        title: Text(zh ? '非App进程日志' : 'Non-app processes log'),
+        title: Text(zh ? '诊断日志（非App/分身）' : 'Diagnostic log'),
         actions: [
+          IconButton(
+            tooltip: zh ? '诊断并复制报告' : 'Diagnose & copy report',
+            icon: const Icon(Icons.assignment_outlined),
+            onPressed: () async {
+              await RootVpnRoute.runDiagnose();
+              final report = await RootVpnRoute.diagnosticReport();
+              await Clipboard.setData(ClipboardData(text: report));
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(zh ? '诊断报告已复制' : 'Report copied'),
+                  ),
+                );
+              }
+            },
+          ),
           IconButton(
             tooltip: zh ? '复制全部' : 'Copy all',
             icon: const Icon(Icons.copy),

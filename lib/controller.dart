@@ -282,8 +282,15 @@ class AppController {
         acceptMode: accessControl.mode == AccessControlMode.acceptSelected,
         currentList: accessControl.currentList,
       );
+      RootVpnRoute.beginSession('启动 ${DateTime.now()}');
       RootVpnRoute.log(
-        '点击启动，非App进程开关=${rootRouteEnabled ? '开' : '关'}，分身代理=${cloneNeeded ? '需要' : '不需要'}',
+        '触发方式: 点击启动，非App进程开关=${rootRouteEnabled ? '开' : '关'}，'
+        '分身代理=${cloneNeeded ? '需要' : '不需要'}，'
+        '访问控制=${accessControl.enable ? (accessControl.mode == AccessControlMode.acceptSelected ? '白名单' : '黑名单') : '未开启（全局）'}',
+      );
+      RootVpnRoute.log(
+        '当前名单(${accessControl.currentList.length}): '
+        '${accessControl.currentList.join(', ')}',
       );
       if (rootRouteEnabled || cloneNeeded) {
         // Non-app-via-VPN is on: starting requires root.
@@ -314,7 +321,10 @@ class AppController {
       if (globalState.isStart) _scheduleUpdateCheck();
       unawaited(_autoDownloadAppUpdate());
     } else {
+      RootVpnRoute.beginSession('停止 ${DateTime.now()}');
+      RootVpnRoute.log('触发方式: 点击停止');
       await globalState.handleStop();
+      RootVpnRoute.log('停止完成');
       commonPrint.log('Proxy stopped');
       clashCore.resetTraffic();
       _ref.read(trafficsProvider.notifier).clear();

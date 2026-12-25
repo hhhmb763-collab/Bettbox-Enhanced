@@ -2,6 +2,7 @@ import 'package:bett_box/common/preferences.dart';
 import 'package:bett_box/common/system.dart';
 import 'package:bett_box/plugins/service.dart';
 import 'package:flutter/foundation.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 /// "Non-app processes via VPN" (Android only, Bettbox Enhanced).
 ///
@@ -24,7 +25,7 @@ class RootVpnRoute {
 
   static const _enabledKey = 'root_non_app_vpn_route_enabled';
   static const _logsKey = 'root_non_app_vpn_route_logs';
-  static const _maxLogs = 300;
+  static const _maxLogs = 1000;
   static const _cloneDetectedKey = 'clone_apps_detected';
   static bool _cloneDetected = false;
 
@@ -94,8 +95,61 @@ class RootVpnRoute {
 
   static Future<void> clearLogs() async {
     _logs.clear();
+    _sessionStartIndex = 0;
     logRevision.value++;
     await _persistLogs();
+  }
+
+  /// Section header so a returned log can be read at a glance.
+  static void logSection(String title) {
+    log('========== $title ==========');
+  }
+
+  // ------------------------------------------------------- diagnostics
+
+  /// Log index where the most recent start/stop session began, so
+  /// the diagnostic report contains exactly that session.
+  static int _sessionStartIndex = 0;
+  static List<int> _lastCloneUids = const [];
+
+  static void beginSession(String title) {
+    _sessionStartIndex = _logs.length;
+    logSection(title);
+  }
+
+  /// One-tap diagnostic report: header + the most recent session's
+  /// full log (mode, lists, root output, rule tables, verifies).
+  static Future<String> diagnosticReport() async {
+    await load();
+    var version = 'unknown';
+    try {
+      final info = await PackageInfo.fromPlatform();
+      version = '${info.version}+${info.buildNumber}';
+    } catch (_) {}
+    final start = _sessionStartIndex.clamp(0, _logs.length);
+    final session = _logs.sublist(start);
+    final body = session.isEmpty ? _logs : session;
+    return [
+      'Bettbox Enhanced 诊断报告',
+      '软件版本: $version',
+      '报告时间: ${DateTime.now()}',
+      '非App进程开关: ${_enabled ? '开' : '关'}，分身已检测: ${_cloneDetected ? '是' : '否'}',
+      '最近分身计划 uid: ${_lastCloneUids.join(', ')}',
+      '----------------------------------------',
+      if (body.isEmpty) '（暂无日志）' else body.join('\n'),
+    ].join('\n');
+  }
+
+  /// Runs the native diagnostic snapshot (full ip rule tables,
+  /// per-uid route checks, DNS, firewall) into the log.
+  static Future<RootRouteResult> runDiagnose() async {
+    logSection('手动诊断');
+    final res = await service?.rootDiagnose(_lastCloneUids);
+    final result =
+        res ??
+        const RootRouteResult(ok: false, message: 'diagnose unavailable');
+    log('诊断${result.ok ? '完成' : '失败'}:\n${result.message}');
+    return result;
   }
 
   // -------------------------------------------------------------- actions
@@ -129,8 +183,8 @@ class RootVpnRoute {
   static Future<void> cleanupStaleRoute() async {
     if (!enabledCached && !_cloneDetected) return;
     final res = await service?.rootVpnRouteCleanupStale();
-    if (res != null && res.message.contains('stale rule removed')) {
-      log('检测到非正常停止残留规则，已自动清理');
+    if (res != null) {
+      log('[残留清理] ${res.ok ? '完成' : '失败'}:\n${res.message}');
     }
   }
 
@@ -197,7 +251,10 @@ class RootVpnRoute {
       final prefs = await preferences.sharedPreferencesCompleter.future;
       await prefs?.setBool(_cloneDetectedKey, true);
     }
-    log('[分身] 检测到 ${clones.length} 个分身应用');
+    log('[分身] 检测到 ${clones.length} 个分身应用:');
+    for (final clone in clones) {
+      log('[分身]   ${clone.key} uid=${clone.uid}');
+    }
     return clones;
   }
 
@@ -223,13 +280,30 @@ class RootVpnRoute {
           ? checked.contains(clone.key)
           : !checked.contains(clone.key);
     }).toList();
+    _lastCloneUids = desired.map((e) => e.uid).toList();
+    logSection('分身路由计划');
     log(
       '[分身] 访问控制${accessEnable ? (acceptMode ? '白名单' : '黑名单') : '未开启（全局）'}，'
-      '代理 ${desired.length}/${clones.length} 个分身应用，添加 uid 路由…',
+      '当前名单(${currentList.length}): ${currentList.join(', ')}',
     );
+    log(
+      '[分身] 勾选分身(${checked.length}): ${checked.join(', ')}',
+    );
+    log(
+      '[分身] 代理 ${desired.length}/${clones.length} 个分身应用: '
+      '${desired.map((e) => '${e.key} uid=${e.uid}').join(', ')}',
+    );
+    final excluded = clones.where((c) => !desired.contains(c)).toList();
+    if (excluded.isNotEmpty) {
+      log(
+        '[分身] 不代理: ${excluded.map((e) => '${e.key} uid=${e.uid}').join(', ')}',
+      );
+    }
     if (desired.isEmpty) {
+      log('[分身] 无需添加 uid 路由');
       return const RootRouteResult(ok: true, message: 'no clone apps to proxy');
     }
+    log('[分身] 添加 uid 路由…');
     final res = await service?.rootCloneRouteStart(
       desired.map((e) => e.uid).toList(),
     );

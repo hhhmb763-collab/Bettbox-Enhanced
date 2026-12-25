@@ -207,15 +207,21 @@ extension GlobalStateTasks on GlobalState {
     bool includeVpnService = true,
   ]) async {
     startTime ??= DateTime.now();
+    RootVpnRoute.log(
+      '[启动] handleStart(includeVpnService=$includeVpnService)，启动核心 listener…',
+    );
     await clashCore.startListener();
+    RootVpnRoute.log('[启动] 核心 listener 已启动');
     if (includeVpnService) {
-      await service?.startVpn();
+      final vpnResult = await service?.startVpn();
+      RootVpnRoute.log('[启动] VPN service startVpn 返回: $vpnResult');
     }
     if (await RootVpnRoute.enabled) {
       // Original VPN is up (or coming up); root adds a policy route
       // so non-app uids (chroot etc.) enter the same VPN TUN.
       final res = await RootVpnRoute.startRoute();
       if (!res.ok) {
+        RootVpnRoute.log('[启动] FAIL 非App进程路由失败，停止 VPN');
         startTime = null;
         await RootVpnRoute.stopRoute();
         await clashCore.stopListener();
@@ -247,6 +253,7 @@ extension GlobalStateTasks on GlobalState {
         currentList: accessControl.currentList,
       );
       if (!res.ok) {
+        RootVpnRoute.log('[启动] FAIL 分身路由失败，停止 VPN');
         startTime = null;
         await RootVpnRoute.stopCloneRoute();
         if (await RootVpnRoute.enabled) {
@@ -267,6 +274,7 @@ extension GlobalStateTasks on GlobalState {
         return;
       }
     }
+    RootVpnRoute.log('[启动] 路由全部完成，VPN/核心运行中');
     final prefs = await preferences.sharedPreferencesCompleter.future;
     await prefs?.setBool('is_vpn_running', true);
 
@@ -299,6 +307,7 @@ extension GlobalStateTasks on GlobalState {
   }
 
   Future<void> handleStop([bool includeVpnService = true]) async {
+    RootVpnRoute.log('[停止] handleStop(includeVpnService=$includeVpnService)');
     startTime = null;
     if (RootVpnRoute.cloneDetected) {
       await RootVpnRoute.stopCloneRoute();

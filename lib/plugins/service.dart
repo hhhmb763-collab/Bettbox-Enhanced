@@ -116,6 +116,14 @@ class Service {
     return RootRouteResult.fromMap(res);
   }
 
+  Future<RootRouteResult> rootDiagnose(List<int> uids) async {
+    final res = await methodChannel.invokeMethod<Map<dynamic, dynamic>>(
+      'rootDiagnose',
+      {'uids': uids},
+    );
+    return RootRouteResult.fromMap(res);
+  }
+
   Future<RootRouteResult> rootVpnRouteCleanupStale() async {
     final res = await methodChannel.invokeMethod<Map<dynamic, dynamic>>(
       'rootVpnRouteCleanupStale',
