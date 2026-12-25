@@ -59,7 +59,7 @@ class RootVpnRoute {
     _cloneDetected = prefs?.getBool(_cloneDetectedKey) ?? false;
     _cloneCache = [
       for (final line in prefs?.getStringList(_cloneCacheKey) ?? const [])
-        ?CloneApp.parseCache(line),
+        ?CloneApp.parseCache(line.toString()),
     ];
     if (!_logsLoaded) {
       _logsLoaded = true;
