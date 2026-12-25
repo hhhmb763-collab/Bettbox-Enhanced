@@ -31,6 +31,7 @@ class RootVpnRoute {
   static const _maxLogs = 1000;
   static const _cloneDetectedKey = 'clone_apps_detected';
   static const _cloneCacheKey = 'clone_apps_cache';
+  static const _routesAppliedKey = 'root_routes_applied';
   static bool _cloneDetected = false;
   static List<CloneApp> _cloneCache = const [];
 
@@ -74,6 +75,11 @@ class RootVpnRoute {
     final prefs = await preferences.sharedPreferencesCompleter.future;
     await prefs?.setBool(_enabledKey, value);
     log('开关${value ? '打开' : '关闭'}');
+  }
+
+  static Future<void> _setRoutesApplied(bool value) async {
+    final prefs = await preferences.sharedPreferencesCompleter.future;
+    await prefs?.setBool(_routesAppliedKey, value);
   }
 
   // ---------------------------------------------------------------- log
@@ -187,6 +193,9 @@ class RootVpnRoute {
         res ??
         const RootRouteResult(ok: false, message: 'root route unavailable');
     log('添加路由${result.ok ? '成功' : '失败'}:\n${result.message}');
+    if (result.ok) {
+      await _setRoutesApplied(true);
+    }
     return result;
   }
 
@@ -209,6 +218,9 @@ class RootVpnRoute {
         res ??
         const RootRouteResult(ok: false, message: 'root route unavailable');
     log('移除路由${result.ok ? '成功' : '失败'}: ${result.message}');
+    if (result.ok) {
+      await _setRoutesApplied(false);
+    }
     return result;
   }
   // ---------------------------------------------------------- clone apps
@@ -328,6 +340,9 @@ class RootVpnRoute {
         res ??
         const RootRouteResult(ok: false, message: 'clone route unavailable');
     log('[分身] 添加路由${result.ok ? '成功' : '失败'}:\n${result.message}');
+    if (result.ok) {
+      await _setRoutesApplied(true);
+    }
     return result;
   }
 
@@ -391,6 +406,9 @@ class RootVpnRoute {
         res ??
         const RootRouteResult(ok: false, message: 'clone route unavailable');
     log('[分身] 移除路由${result.ok ? '成功' : '失败'}: ${result.message}');
+    if (result.ok && !enabledCached) {
+      await _setRoutesApplied(false);
+    }
     return result;
   }
 }

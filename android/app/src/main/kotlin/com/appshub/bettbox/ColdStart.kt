@@ -34,6 +34,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
 object ColdStart {
@@ -47,6 +50,10 @@ object ColdStart {
     private const val KEY_VPN_RUNNING = "flutter.is_vpn_running"
     private const val KEY_NON_APP_ROUTE = "flutter.root_non_app_vpn_route_enabled"
     private const val KEY_CLONE_CACHE = "flutter.clone_apps_cache"
+    private const val KEY_ROUTES_APPLIED = "flutter.root_routes_applied"
+    private const val KEY_ENHANCED_LOGS = "flutter.root_non_app_vpn_route_logs"
+    private const val LOG_LIST_PREFIX = "VGhpcyBpcyB0aGUgcHJlZml4IGZvciBhIGxpc3Qu!"
+    private const val MAX_LOG_LINES = 1000
     private const val BUILD_TIMEOUT_MS = 30_000L
     private const val SMART_CHECK_DELAY_MS = 2_000L
     private const val GC_DELAY_MS = 30_000L
@@ -60,6 +67,7 @@ object ColdStart {
     private val routeGeneration = AtomicLong(0)
     private val gson = Gson()
     private val cloneKeyPattern = Regex("""^\d+:.+""")
+    private val enhancedLogLock = Any()
 
     @Volatile
     private var enhancedRoutesApplied = false
@@ -191,15 +199,19 @@ object ColdStart {
 
     fun stop() {
         toast(snapshot()?.stopTip.orEmpty())
-        routeGeneration.incrementAndGet()
+        val generation = routeGeneration.incrementAndGet()
+        appendEnhancedLog("冷启动: 停止请求")
         flutterPrefs.edit()
             .putBoolean(KEY_VPN_RUNNING, false)
             .apply()
         scope.launch {
-            routeLock.withLock { cleanupEnhancedRoutes() }
-            Core.stopListeners()
-            withContext(Dispatchers.Main) { VpnPlugin.handleStop(force = true) }
+            routeLock.withLock {
+                if (generation != routeGeneration.get()) return@withLock
+                cleanupEnhancedRoutes()
+            }
         }
+        scope.launch { Core.stopListeners() }
+        VpnPlugin.handleStop(force = true)
     }
 
     fun onBuilt() {
@@ -228,9 +240,9 @@ object ColdStart {
         } else {
             options
         }
-        if (skipSystemProxy) {
-            Log.i(TAG, "Cold start: skipping VPN HTTP proxy for covered clones")
-        }
+        appendEnhancedLog(
+            "冷启动: 非App=$nonApp，分身uid=${clonePlan.cloneUids}，跳过分身系统代理=$skipSystemProxy",
+        )
         GlobalState.isNotificationHighPriority = snapshot.highPriorityNotification
         withContext(Dispatchers.Main) { VpnPlugin.handleStart(launchOptions) }
         SmartAutoStop.check(delayMs = SMART_CHECK_DELAY_MS)
@@ -267,9 +279,10 @@ object ColdStart {
             val result = RootVpnRoute.start()
             if (result.ok) {
                 enhancedRoutesApplied = true
-                Log.i(TAG, "Cold start: non-app route applied")
+                markRoutesApplied(true)
+                appendEnhancedLog("冷启动: 非App路由已添加")
             } else {
-                Log.e(TAG, "Cold start: non-app route failed: ${result.message}")
+                appendEnhancedLog("冷启动: 非App路由失败: ${result.message}", error = true)
             }
             if (GlobalState.currentRunState != RunState.START) {
                 cleanupEnhancedRoutes()
@@ -280,11 +293,12 @@ object ColdStart {
             val result = RootVpnRoute.startClone(plan.cloneUids)
             if (result.ok) {
                 enhancedRoutesApplied = true
-                Log.i(TAG, "Cold start: clone route applied for ${plan.cloneUids}")
+                markRoutesApplied(true)
+                appendEnhancedLog("冷启动: 分身路由已添加 ${plan.cloneUids}")
             } else {
-                Log.e(
-                    TAG,
-                    "Cold start: clone route failed for ${plan.cloneUids}: ${result.message}",
+                appendEnhancedLog(
+                    "冷启动: 分身路由失败 ${plan.cloneUids}: ${result.message}",
+                    error = true,
                 )
             }
             if (GlobalState.currentRunState != RunState.START) {
@@ -294,20 +308,33 @@ object ColdStart {
     }
 
     private suspend fun cleanupEnhancedRoutes() {
-        if (!enhancedRoutesApplied) return
+        if (!needsEnhancedRouteCleanup()) return
         val result = RootVpnRoute.stop()
         if (result.ok) {
             enhancedRoutesApplied = false
-            Log.i(TAG, "Cold start stop: enhanced routes removed")
+            markRoutesApplied(false)
+            appendEnhancedLog("冷启动: root 路由已清理")
         } else {
-            Log.w(TAG, "Cold start stop: enhanced route cleanup failed: ${result.message}")
+            appendEnhancedLog("冷启动: root 路由清理失败: ${result.message}", error = true)
         }
+    }
+
+    private fun needsEnhancedRouteCleanup(): Boolean =
+        enhancedRoutesApplied ||
+            flutterPrefs.getBoolean(KEY_ROUTES_APPLIED, false) ||
+            nonAppRouteEnabled() ||
+            cloneRoutePlan().cloneUids.isNotEmpty()
+
+    private fun markRoutesApplied(value: Boolean) {
+        flutterPrefs.edit()
+            .putBoolean(KEY_ROUTES_APPLIED, value)
+            .apply()
     }
 
     private fun nonAppRouteEnabled(): Boolean =
         flutterPrefs.getBoolean(KEY_NON_APP_ROUTE, false)
 
-    private fun cloneRoutePlan(): CloneRoutePlan {
+    private fun cloneRoutePlan(): CloneRoutePlan = runCatching {
         val clones = cachedClones()
         val access = accessControl()
         val covered = when {
@@ -329,7 +356,13 @@ object ColdStart {
                 .filter { it.key !in access.rejectList }
                 .map { it.uid }
         }.distinct()
-        return CloneRoutePlan(skipSystemProxy = covered, cloneUids = uids)
+        CloneRoutePlan(skipSystemProxy = covered, cloneUids = uids)
+    }.getOrElse { error ->
+        appendEnhancedLog(
+            "冷启动: 分身计划解析失败，降级为空计划: ${error.message}",
+            error = true,
+        )
+        CloneRoutePlan(skipSystemProxy = false, cloneUids = emptyList())
     }
 
     private fun cachedClones(): List<CachedClone> {
@@ -463,7 +496,31 @@ object ColdStart {
         JsonParser.parseString(result).asJsonObject.text("message")
     }.getOrElse { result.ifEmpty { "empty result" } }
 
+    private fun appendEnhancedLog(message: String, error: Boolean = false) {
+        if (error) {
+            Log.e(TAG, message)
+        } else {
+            Log.i(TAG, message)
+        }
+        val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+        synchronized(enhancedLogLock) {
+            val lines = flutterStringList(KEY_ENHANCED_LOGS)?.toMutableList() ?: mutableListOf()
+            for (line in message.lineSequence()) {
+                if (line.isNotBlank()) {
+                    lines.add("[$stamp] $line")
+                }
+            }
+            while (lines.size > MAX_LOG_LINES) {
+                lines.removeAt(0)
+            }
+            flutterPrefs.edit()
+                .putString(KEY_ENHANCED_LOGS, LOG_LIST_PREFIX + gson.toJson(lines))
+                .apply()
+        }
+    }
+
     private fun fail(message: String) {
+        appendEnhancedLog("冷启动失败: $message", error = true)
         ServicePlugin.appError(TAG, message)
         mainHandler.post { VpnPlugin.handleStop(force = true) }
     }
