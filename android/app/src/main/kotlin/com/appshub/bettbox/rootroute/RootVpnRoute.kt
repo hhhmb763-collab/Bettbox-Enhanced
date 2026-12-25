@@ -134,7 +134,7 @@ object RootVpnRoute {
 
     fun stopClone(): Result {
         val res = runSuScript(
-            cloneCleanupScript() + "\necho '--- ip rule after clone cleanup ---'\nip rule show",
+            cloneCleanupScript() + "\necho '--- ip rule after clone cleanup (relevant) ---'\nip rule show | grep -E '^[[:space:]]*(0|1000|8000|8001):|999[0-9]{5}|lookup tun'",
             timeoutSec = 20,
         ) ?: return Result(false, "su not found or timed out")
         return Result(res.first == 0, "[exit=${res.first}]\n${res.second.trim()}")
@@ -169,7 +169,7 @@ object RootVpnRoute {
     fun stop(): Result {
         val res = runSuScript(
             cleanupScript() + "\n" + cloneCleanupScript() +
-                "\necho '--- ip rule after cleanup ---'\nip rule show\necho '--- ip -6 rule after cleanup ---'\nip -6 rule show",
+                "\necho '--- ip rule after cleanup (relevant) ---'\nip rule show | grep -E '^[[:space:]]*(0|1000|8000|8001):|999[0-9]{5}|lookup tun'\necho '--- ip -6 rule after cleanup (relevant) ---'\nip -6 rule show | grep -E '^[[:space:]]*(0|1000|8000|8001):|999[0-9]{5}|lookup tun'",
             timeoutSec = 20,
         ) ?: return Result(false, "su not found or timed out")
         Log.i(TAG, "stop exit=${res.first}")
@@ -279,9 +279,9 @@ object RootVpnRoute {
         set -u
         echo "===== $label: 添加前路由全景 ====="
         echo "--- ip rule (before) ---"
-        ip rule show 2>&1
+        ip rule show 2>&1 | grep -E '^[[:space:]]*(0|1000|8000|8001):|999[0-9]{5}|lookup tun' ; echo "(ip rule 仅显示相关行，完整表见手动诊断)" 
         echo "--- ip -6 rule (before) ---"
-        ip -6 rule show 2>&1
+        ip -6 rule show 2>&1 | grep -E '^[[:space:]]*(0|1000|8000|8001):|999[0-9]{5}|lookup tun' ; echo "(ip -6 rule 仅显示相关行，完整表见手动诊断)" 
         $cleanup
 
         # Wait for the VPN TUN to come up (VPN start is async).
@@ -334,7 +334,7 @@ object RootVpnRoute {
         echo "===== $label: 添加规则 priority=$priority ranges=${ranges.joinToString(",")} ====="
         $addRules
         echo "--- ip rule (after) ---"
-        ip rule show 2>&1
+        ip rule show 2>&1 | grep -E '^[[:space:]]*(0|1000|8000|8001):|999[0-9]{5}|lookup tun' ; echo "(ip rule 仅显示相关行，完整表见手动诊断)" 
         echo "ipv4 uidrange ${ranges.joinToString(",")} -> table ${'$'}TABLE via ${'$'}TUN"
 
         echo "===== $label: 逐 uid 校验 ====="
@@ -355,7 +355,7 @@ object RootVpnRoute {
           $addRules6
           echo "ipv6 uidrange ${ranges.joinToString(",")} -> table ${'$'}TABLE6 via ${'$'}TUN"
           echo "--- ip -6 rule (after) ---"
-          ip -6 rule show 2>&1
+          ip -6 rule show 2>&1 | grep -E '^[[:space:]]*(0|1000|8000|8001):|999[0-9]{5}|lookup tun' ; echo "(ip -6 rule 仅显示相关行，完整表见手动诊断)" 
         else
           echo "vpn ipv6 not present, ipv4 only"
         fi

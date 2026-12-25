@@ -44,6 +44,23 @@ class CloneApp {
 /// Blacklist granularity therefore follows the main package, same
 /// as the system: rejecting only the "999:" entry does not remove
 /// the clone from the VPN.
+/// Union of the persisted cache and a fresh enumeration. At boot
+/// the clone user (999) may not be ready yet and `pm list` returns
+/// only a subset (e.g. WebView); replacing the cache with that
+/// subset drops checked clones from the routing plan until the
+/// user manually restarts. Merging keeps known clone uids (they
+/// are stable) so the plan stays complete.
+List<CloneApp> mergeCloneApps(
+  List<CloneApp> existing,
+  List<CloneApp> enumerated,
+) {
+  final byKey = {for (final app in existing) app.key: app};
+  for (final app in enumerated) {
+    byKey[app.key] = app;
+  }
+  return byKey.values.toList();
+}
+
 bool clonesCoveredByVpn({
   required bool accessEnable,
   required bool acceptMode,
@@ -51,6 +68,13 @@ bool clonesCoveredByVpn({
   required List<String> rejectList,
   required List<CloneApp> clones,
 }) {
+  if (acceptMode &&
+      acceptList.any((entry) => RegExp(r'^\d+:.+').hasMatch(entry))) {
+    // A checked clone entry means the user wants that clone
+    // proxied; skip the loopback proxy even when enumeration has
+    // not confirmed the clone yet (boot, user 999 not ready).
+    return true;
+  }
   if (clones.isEmpty) return false;
   if (!accessEnable) return true;
   if (acceptMode) {

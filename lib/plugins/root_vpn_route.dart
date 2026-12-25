@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bett_box/common/preferences.dart';
 import 'package:bett_box/common/system.dart';
 import 'package:bett_box/plugins/clone_apps.dart';
@@ -259,6 +261,24 @@ class RootVpnRoute {
         CloneApp(userId: userId, packageName: parts[1], uid: uid),
       );
     }
+    if (clones.length < _cloneCache.length) {
+      // Partial enumeration (boot: clone user 999 not ready yet,
+      // pm list returns a subset). Never shrink the cache with it:
+      // that dropped checked clones from the plan and autostart
+      // clone traffic had no network until a manual restart.
+      final missing = _cloneCache
+          .where((c) => !clones.any((e) => e.key == c.key))
+          .map((c) => c.key)
+          .join(', ');
+      log(
+        '[分身] 枚举不完整: 本次 ${clones.length} 个 < 缓存 ${_cloneCache.length} 个'
+        '（分身用户可能未就绪），保留缓存合并，缺失: $missing',
+      );
+      final merged = mergeCloneApps(_cloneCache, clones);
+      clones
+        ..clear()
+        ..addAll(merged);
+    }
     _cloneCache = clones;
     final prefs = await preferences.sharedPreferencesCompleter.future;
     await prefs?.setStringList(_cloneCacheKey, [
@@ -275,6 +295,50 @@ class RootVpnRoute {
     return clones;
   }
 
+  /// Enumerates until the result looks complete: every required
+  /// clone key present and no fewer clones than the cache had.
+  /// At boot the clone user starts late, so autostart retries for
+  /// up to [timeout] instead of planning with a partial list.
+  /// A complete first enumeration returns immediately (manual
+  /// start is not delayed).
+  static Future<List<CloneApp>> enumerateClonesReady({
+    Set<String> requiredKeys = const {},
+    Duration timeout = const Duration(seconds: 60),
+  }) async {
+    await load();
+    final knownCount = _cloneCache.length;
+    final deadline = DateTime.now().add(timeout);
+    var attempt = 0;
+    while (true) {
+      attempt++;
+      final clones = await enumerateClones();
+      final keys = _cloneCache.map((c) => c.key).toSet();
+      final missing = requiredKeys.difference(keys);
+      final complete =
+          clones != null && missing.isEmpty && _cloneCache.length >= knownCount;
+      if (complete) {
+        if (attempt > 1) {
+          log('[分身] 第 $attempt 次枚举完整: ${_cloneCache.length} 个分身应用');
+        }
+        return _cloneCache;
+      }
+      if (DateTime.now().isAfter(deadline)) {
+        log(
+          '[分身] 枚举重试超时(${timeout.inSeconds}s, $attempt 次)，'
+          '按现有缓存 ${_cloneCache.length} 个继续'
+          '${missing.isEmpty ? '' : '，仍缺失: ${missing.join(', ')}'}',
+        );
+        return _cloneCache;
+      }
+      log(
+        '[分身] 枚举未完整(第 $attempt 次, 缓存 ${_cloneCache.length} 个'
+        '${missing.isEmpty ? '' : ', 缺失 ${missing.join(', ')}'})，'
+        '5 秒后重试（等待分身用户就绪）…',
+      );
+      await Future.delayed(const Duration(seconds: 5));
+    }
+  }
+
   /// Adds root uid routes for the clone apps that should be
   /// proxied under the current access-control mode. Access control
   /// off = global, so all clones are proxied like main apps.
@@ -283,14 +347,14 @@ class RootVpnRoute {
     required bool acceptMode,
     required List<String> currentList,
   }) async {
-    final clones = await enumerateClones();
-    if (clones == null) {
+    final checked = currentList.where(isCloneKey).toSet();
+    final clones = await enumerateClonesReady(requiredKeys: checked);
+    if (clones.isEmpty && checked.isNotEmpty) {
       return const RootRouteResult(
         ok: false,
         message: 'clone enumeration failed, root required',
       );
     }
-    final checked = currentList.where(isCloneKey).toSet();
     final desired = clones.where((clone) {
       if (!accessEnable) return true;
       return acceptMode
@@ -318,6 +382,7 @@ class RootVpnRoute {
     }
     if (desired.isEmpty) {
       log('[分身] 无需添加 uid 路由');
+      _scheduleCloneRecheck(accessEnable, acceptMode, currentList);
       return const RootRouteResult(ok: true, message: 'no clone apps to proxy');
     }
     log('[分身] 添加 uid 路由…');
@@ -328,7 +393,56 @@ class RootVpnRoute {
         res ??
         const RootRouteResult(ok: false, message: 'clone route unavailable');
     log('[分身] 添加路由${result.ok ? '成功' : '失败'}:\n${result.message}');
+    if (result.ok) {
+      _scheduleCloneRecheck(accessEnable, acceptMode, currentList);
+    }
     return result;
+  }
+
+  static int _cloneRecheckGeneration = 0;
+
+  /// Boot autostart can start before the clone user is ready.
+  /// Recheck twice after start and top up any clone uids that only
+  /// appear later, so no manual off/on is needed.
+  static void _scheduleCloneRecheck(
+    bool accessEnable,
+    bool acceptMode,
+    List<String> currentList,
+  ) {
+    final generation = ++_cloneRecheckGeneration;
+    for (final delay in const [Duration(seconds: 45), Duration(seconds: 120)]) {
+      unawaited(
+        Future.delayed(delay, () async {
+          if (generation != _cloneRecheckGeneration) return;
+          final before = _lastCloneUids.toSet();
+          final clones = await enumerateClones();
+          if (clones == null || generation != _cloneRecheckGeneration) return;
+          final checked = currentList.where(isCloneKey).toSet();
+          final desired = clones.where((clone) {
+            if (!accessEnable) return true;
+            return acceptMode
+                ? checked.contains(clone.key)
+                : !checked.contains(clone.key);
+          }).toList();
+          final desiredUids = desired.map((e) => e.uid).toSet();
+          if (desiredUids.length == before.length &&
+              desiredUids.containsAll(before)) {
+            log('[分身] 启动后复查(${delay.inSeconds}s): 分身计划无变化(${desired.length} 个)');
+            return;
+          }
+          log(
+            '[分身] 启动后复查(${delay.inSeconds}s): 分身计划变化 '
+            '$before -> $desiredUids，补齐路由…',
+          );
+          _lastCloneUids = desiredUids.toList();
+          if (desiredUids.isEmpty) return;
+          final res = await service?.rootCloneRouteStart(_lastCloneUids);
+          log(
+            '[分身] 复查补齐路由${res?.ok == true ? '成功' : '失败'}:\n${res?.message ?? 'unavailable'}',
+          );
+        }),
+      );
+    }
   }
 
   /// Android 17 blocks cross-profile loopback, so a clone covered
@@ -357,10 +471,12 @@ class RootVpnRoute {
         acceptList.any(isCloneKey) ||
         rejectList.any(isCloneKey);
     if (mayEnumerate) {
-      final clones = await enumerateClones();
-      if (clones == null && _cloneCache.isNotEmpty) {
-        log('[分身] 枚举失败，使用上次分身缓存(${_cloneCache.length} 个)判断系统代理');
-      }
+      await enumerateClonesReady(
+        requiredKeys: {
+          ...acceptList.where(isCloneKey),
+          ...rejectList.where(isCloneKey),
+        },
+      );
     } else if (_cloneCache.isEmpty) {
       log(
         '[分身] 分身缓存为空且未检测到分身标记，无法确认分身是否被 VPN 覆盖，'
@@ -374,16 +490,18 @@ class RootVpnRoute {
       rejectList: rejectList,
       clones: _cloneCache,
     );
-    if (covered) {
-      log(
-        '[分身] 分身被 VPN 覆盖（缓存 ${_cloneCache.length} 个），'
-        '跳过 VPN HTTP 代理走 TUN（Android 17 跨用户回环受限）',
-      );
-    }
+    log(
+      '[分身] 系统代理决定: ${covered ? '跳过（走 TUN）' : '保留'}；'
+      '依据: 访问控制${accessEnable ? (acceptMode ? '白名单' : '黑名单') : '未开启（全局）'}，'
+      '分身缓存 ${_cloneCache.length} 个'
+      '(${_cloneCache.map((c) => c.key).join(', ')})，'
+      '勾选分身 ${acceptList.where(isCloneKey).join(', ')}',
+    );
     return covered;
   }
 
   static Future<RootRouteResult> stopCloneRoute() async {
+    _cloneRecheckGeneration++;
     log('[分身] 移除分身 uid 路由规则…');
     final res = await service?.rootCloneRouteStop();
     final result =

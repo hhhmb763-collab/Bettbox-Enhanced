@@ -143,6 +143,38 @@ void main() {
     });
   });
 
+  group('mergeCloneApps (partial boot enumeration)', () {
+    test('keeps cached clones missing from a partial enumeration', () {
+      final merged = mergeCloneApps(
+        const [_clone, _clone10],
+        const [_clone10],
+      );
+      expect(merged.map((e) => e.key), containsAll(['999:com.example.chat', '10:com.example.mail']));
+    });
+
+    test('enumerated uid wins on conflict', () {
+      const updated = CloneApp(
+        userId: 999,
+        packageName: 'com.example.chat',
+        uid: 99910999,
+      );
+      final merged = mergeCloneApps(const [_clone], const [updated]);
+      expect(merged.single.uid, 99910999);
+    });
+
+    test('checked clone entry covers even with empty cache', () {
+      expect(
+        _covered(
+          accessEnable: true,
+          acceptMode: true,
+          acceptList: const ['999:com.example.chat'],
+          clones: const [],
+        ),
+        isTrue,
+      );
+    });
+  });
+
   group('CloneApp cache', () {
     test('round-trips through cacheLine', () {
       expect(CloneApp.parseCache(_clone.cacheLine), _clone);
