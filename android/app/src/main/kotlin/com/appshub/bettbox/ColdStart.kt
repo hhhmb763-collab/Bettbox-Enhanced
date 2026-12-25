@@ -2,8 +2,10 @@ package com.appshub.bettbox
 
 import android.content.Context
 import android.net.VpnService
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.widget.Toast
 import com.appshub.bettbox.core.Core
 import com.appshub.bettbox.models.VpnOptions
@@ -11,6 +13,7 @@ import com.appshub.bettbox.modules.SmartAutoStop
 import com.appshub.bettbox.plugins.AppPlugin
 import com.appshub.bettbox.plugins.ServicePlugin
 import com.appshub.bettbox.plugins.VpnPlugin
+import com.appshub.bettbox.rootroute.RootVpnRoute
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -31,6 +34,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 
 object ColdStart {
     private const val TAG = "ColdStart"
@@ -41,6 +45,8 @@ object ColdStart {
     private const val KEY_SCRIPT_PATH = "script_path"
     private const val FLUTTER_PREFS = "FlutterSharedPreferences"
     private const val KEY_VPN_RUNNING = "flutter.is_vpn_running"
+    private const val KEY_NON_APP_ROUTE = "flutter.root_non_app_vpn_route_enabled"
+    private const val KEY_CLONE_CACHE = "flutter.clone_apps_cache"
     private const val BUILD_TIMEOUT_MS = 30_000L
     private const val SMART_CHECK_DELAY_MS = 2_000L
     private const val GC_DELAY_MS = 30_000L
@@ -50,10 +56,40 @@ object ColdStart {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val lock = Mutex()
+    private val routeLock = Mutex()
+    private val routeGeneration = AtomicLong(0)
     private val gson = Gson()
+    private val cloneKeyPattern = Regex("""^\d+:.+""")
+
+    @Volatile
+    private var enhancedRoutesApplied = false
+
+    private data class CachedClone(
+        val userId: Int,
+        val packageName: String,
+        val uid: Int,
+    ) {
+        val key: String get() = "$userId:$packageName"
+    }
+
+    private data class AccessControlConfig(
+        val enable: Boolean,
+        val acceptMode: Boolean,
+        val acceptList: List<String>,
+        val rejectList: List<String>,
+    )
+
+    private data class CloneRoutePlan(
+        val skipSystemProxy: Boolean,
+        val cloneUids: List<Int>,
+    )
 
     private val prefs by lazy {
         BettboxApplication.getAppContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    private val flutterPrefs by lazy {
+        BettboxApplication.getAppContext().getSharedPreferences(FLUTTER_PREFS, Context.MODE_PRIVATE)
     }
 
     @Volatile
@@ -155,13 +191,15 @@ object ColdStart {
 
     fun stop() {
         toast(snapshot()?.stopTip.orEmpty())
-        BettboxApplication.getAppContext()
-            .getSharedPreferences(FLUTTER_PREFS, Context.MODE_PRIVATE)
-            .edit()
+        routeGeneration.incrementAndGet()
+        flutterPrefs.edit()
             .putBoolean(KEY_VPN_RUNNING, false)
             .apply()
-        scope.launch { Core.stopListeners() }
-        VpnPlugin.handleStop(force = true)
+        scope.launch {
+            routeLock.withLock { cleanupEnhancedRoutes() }
+            Core.stopListeners()
+            withContext(Dispatchers.Main) { VpnPlugin.handleStop(force = true) }
+        }
     }
 
     fun onBuilt() {
@@ -181,15 +219,160 @@ object ColdStart {
         if (message.isNotEmpty()) return fail("Quick start failed: $message")
         val options = vpnOptions() ?: return fail("Read VPN options failed")
         if (options.enable && !vpnPermitted()) return fail("VPN permission required")
+        val clonePlan = cloneRoutePlan()
+        val nonApp = nonAppRouteEnabled()
+        val skipSystemProxy = Build.VERSION.SDK_INT >= 37 &&
+            clonePlan.skipSystemProxy
+        val launchOptions = if (skipSystemProxy) {
+            options.copy(systemProxy = false)
+        } else {
+            options
+        }
+        if (skipSystemProxy) {
+            Log.i(TAG, "Cold start: skipping VPN HTTP proxy for covered clones")
+        }
         GlobalState.isNotificationHighPriority = snapshot.highPriorityNotification
-        withContext(Dispatchers.Main) { VpnPlugin.handleStart(options) }
+        withContext(Dispatchers.Main) { VpnPlugin.handleStart(launchOptions) }
         SmartAutoStop.check(delayMs = SMART_CHECK_DELAY_MS)
         if (snapshot.speedNotification) {
             VpnPlugin.handleUpdateNotificationSpeed(snapshot.profileName, "↑0B/s ↓0B/s")
         }
         Core.startListeners()
+        if (launchOptions.enable) {
+            val generation = routeGeneration.incrementAndGet()
+            scope.launch {
+                routeLock.withLock {
+                    if (generation != routeGeneration.get() ||
+                        GlobalState.currentRunState != RunState.START) {
+                        return@withLock
+                    }
+                    applyEnhancedRoutes(clonePlan, nonApp)
+                }
+            }
+        }
         scheduleCleanup()
     }
+
+    /// The Dart start path cannot run during a headless cold start.
+    /// Build the plan from the same persisted cache and access-control
+    /// settings Dart uses, so an in-place app update without opening
+    /// the new version first does not lose it.
+    private suspend fun applyEnhancedRoutes(
+        plan: CloneRoutePlan,
+        nonApp: Boolean,
+    ) {
+        if (!nonApp && plan.cloneUids.isEmpty()) return
+        if (GlobalState.currentRunState != RunState.START) return
+        if (nonApp) {
+            val result = RootVpnRoute.start()
+            if (result.ok) {
+                enhancedRoutesApplied = true
+                Log.i(TAG, "Cold start: non-app route applied")
+            } else {
+                Log.e(TAG, "Cold start: non-app route failed: ${result.message}")
+            }
+            if (GlobalState.currentRunState != RunState.START) {
+                cleanupEnhancedRoutes()
+                return
+            }
+        }
+        if (plan.cloneUids.isNotEmpty()) {
+            val result = RootVpnRoute.startClone(plan.cloneUids)
+            if (result.ok) {
+                enhancedRoutesApplied = true
+                Log.i(TAG, "Cold start: clone route applied for ${plan.cloneUids}")
+            } else {
+                Log.e(
+                    TAG,
+                    "Cold start: clone route failed for ${plan.cloneUids}: ${result.message}",
+                )
+            }
+            if (GlobalState.currentRunState != RunState.START) {
+                cleanupEnhancedRoutes()
+            }
+        }
+    }
+
+    private suspend fun cleanupEnhancedRoutes() {
+        if (!enhancedRoutesApplied) return
+        val result = RootVpnRoute.stop()
+        if (result.ok) {
+            enhancedRoutesApplied = false
+            Log.i(TAG, "Cold start stop: enhanced routes removed")
+        } else {
+            Log.w(TAG, "Cold start stop: enhanced route cleanup failed: ${result.message}")
+        }
+    }
+
+    private fun nonAppRouteEnabled(): Boolean =
+        flutterPrefs.getBoolean(KEY_NON_APP_ROUTE, false)
+
+    private fun cloneRoutePlan(): CloneRoutePlan {
+        val clones = cachedClones()
+        val access = accessControl()
+        val covered = when {
+            access.enable && access.acceptMode &&
+                access.acceptList.any { cloneKeyPattern.matches(it) } -> true
+            clones.isEmpty() -> false
+            !access.enable -> true
+            access.acceptMode -> clones.any {
+                it.packageName in access.acceptList || it.key in access.acceptList
+            }
+            else -> clones.any { it.packageName !in access.rejectList }
+        }
+        val uids = when {
+            !access.enable -> clones.map { it.uid }
+            access.acceptMode -> clones
+                .filter { it.key in access.acceptList }
+                .map { it.uid }
+            else -> clones
+                .filter { it.key !in access.rejectList }
+                .map { it.uid }
+        }.distinct()
+        return CloneRoutePlan(skipSystemProxy = covered, cloneUids = uids)
+    }
+
+    private fun cachedClones(): List<CachedClone> {
+        val lines = flutterStringList(KEY_CLONE_CACHE) ?: return emptyList()
+        return lines.mapNotNull { line ->
+            val parts = line.trim().split(' ')
+            if (parts.size != 3) return@mapNotNull null
+            val userId = parts[0].toIntOrNull() ?: return@mapNotNull null
+            val uid = parts[2].toIntOrNull() ?: return@mapNotNull null
+            if (uid % 100000 < 10000) return@mapNotNull null
+            CachedClone(userId, parts[1], uid)
+        }
+    }
+
+    private fun flutterStringList(key: String): List<String>? {
+        val raw = flutterPrefs.getString(key, null) ?: return null
+        val payload = raw.substringAfter('!', raw)
+        return runCatching {
+            gson.fromJson(payload, Array<String>::class.java)?.toList()
+        }.getOrNull()
+    }
+
+    private fun accessControl(): AccessControlConfig {
+        val file = File(BettboxApplication.getAppContext().filesDir, "config.json")
+        val root = runCatching {
+            JsonParser.parseString(file.readText()).asJsonObject
+        }.getOrNull()
+        val access = root
+            ?.get("vpnProps")?.takeIf { it.isJsonObject }?.asJsonObject
+            ?.get("accessControl")?.takeIf { it.isJsonObject }?.asJsonObject
+            ?: return AccessControlConfig(false, true, emptyList(), emptyList())
+        return AccessControlConfig(
+            enable = access.get("enable")?.takeIf { it.isJsonPrimitive }?.asBoolean ?: false,
+            acceptMode = access.get("mode")?.takeIf { it.isJsonPrimitive }?.asString != "rejectSelected",
+            acceptList = access.getStringList("acceptList"),
+            rejectList = access.getStringList("rejectList"),
+        )
+    }
+
+    private fun JsonObject.getStringList(name: String): List<String> =
+        get(name)?.takeIf { it.isJsonArray }?.asJsonArray
+            ?.mapNotNull { runCatching { it.asString }.getOrNull() }
+            ?: emptyList()
 
     private fun scheduleCleanup() {
         cleanupJob?.cancel()

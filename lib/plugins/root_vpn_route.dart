@@ -374,12 +374,13 @@ class RootVpnRoute {
       rejectList: rejectList,
       clones: _cloneCache,
     );
-    if (covered) {
-      log(
-        '[分身] 分身被 VPN 覆盖（缓存 ${_cloneCache.length} 个），'
-        '跳过 VPN HTTP 代理走 TUN（Android 17 跨用户回环受限）',
-      );
-    }
+    log(
+      '[分身] 系统代理决定: ${covered ? '跳过（走 TUN）' : '保留'}；'
+      '依据: 访问控制${accessEnable ? (acceptMode ? '白名单' : '黑名单') : '未开启（全局）'}，'
+      '分身缓存 ${_cloneCache.length} 个'
+      '(${_cloneCache.map((c) => c.key).join(', ')})，'
+      '勾选分身 ${acceptList.where(isCloneKey).join(', ')}',
+    );
     return covered;
   }
 
