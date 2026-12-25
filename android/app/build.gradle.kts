@@ -31,9 +31,13 @@ android {
         targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        ndk {
-            // The release pipeline and native hook both ship arm64 only.
-            abiFilters += "arm64-v8a"
+        externalNativeBuild {
+            // Flutter configures packaging through splits.abi, so setting
+            // ndk.abiFilters here conflicts with --split-per-abi. Restrict
+            // just this module's CMake build to the shipped ABI.
+            cmake {
+                abiFilters += "arm64-v8a"
+            }
         }
     }
 
