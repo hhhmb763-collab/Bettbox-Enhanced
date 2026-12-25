@@ -23,8 +23,9 @@ class TrackerInfoDetailView extends ConsumerWidget
   String _getProgressText(TrackerInfo info) {
     final uid = info.metadata.uid;
     if (uid != 0) {
-      final label = info.isCloneProcess
-          ? _packageLabels?[info.metadata.process]
+      final labels = _packageLabels;
+      final label = (info.isCloneProcess && labels != null)
+          ? labels[info.metadata.process]
           : null;
       return '${info.processDisplay(label)}($uid)';
     }
