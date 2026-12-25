@@ -276,8 +276,16 @@ class AppController {
   Future<void> _updateStatus(bool isStart) async {
     if (isStart) {
       final rootRouteEnabled = await RootVpnRoute.enabled;
-      RootVpnRoute.log('点击启动，非App进程开关=${rootRouteEnabled ? '开' : '关'}');
-      if (rootRouteEnabled) {
+      final accessControl = _ref.read(vpnSettingProvider).accessControl;
+      final cloneNeeded = RootVpnRoute.cloneRouteNeeded(
+        accessEnable: accessControl.enable,
+        acceptMode: accessControl.mode == AccessControlMode.acceptSelected,
+        currentList: accessControl.currentList,
+      );
+      RootVpnRoute.log(
+        '点击启动，非App进程开关=${rootRouteEnabled ? '开' : '关'}，分身代理=${cloneNeeded ? '需要' : '不需要'}',
+      );
+      if (rootRouteEnabled || cloneNeeded) {
         // Non-app-via-VPN is on: starting requires root.
         // The KernelSU/Magisk grant prompt appears here; without a
         // grant we remind the user and do not start at all.
@@ -288,7 +296,7 @@ class AppController {
             title: zh ? '需要 Root 权限' : 'Root permission required',
             message: TextSpan(
               text: zh
-                  ? '已开启「非App进程走代理」，但没有拿到 root 权限，代理未启动。\n\n请打开 KernelSU / Magisk，在超级用户列表中给「Bettbox Enhanced」授权 root，然后再点启动。\n\n${root.message}'
+                  ? '已开启「非App进程走代理」或需要代理分身软件，但没有拿到 root 权限，代理未启动。\n\n请打开 KernelSU / Magisk，在超级用户列表中给「Bettbox Enhanced」授权 root，然后再点启动。\n\n${root.message}'
                   : 'Non-app processes via VPN is on, but root was not granted, so the proxy did not start.\n\nOpen KernelSU / Magisk, grant root to "Bettbox Enhanced" in the superuser list, then tap start again.\n\n${root.message}',
             ),
           );

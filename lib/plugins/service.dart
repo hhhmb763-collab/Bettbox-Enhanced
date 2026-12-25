@@ -94,6 +94,28 @@ class Service {
     return RootRouteResult.fromMap(res);
   }
 
+  Future<RootRouteResult> rootClonePackages() async {
+    final res = await methodChannel.invokeMethod<Map<dynamic, dynamic>>(
+      'rootClonePackages',
+    );
+    return RootRouteResult.fromMap(res);
+  }
+
+  Future<RootRouteResult> rootCloneRouteStart(List<int> uids) async {
+    final res = await methodChannel.invokeMethod<Map<dynamic, dynamic>>(
+      'rootCloneRouteStart',
+      {'uids': uids},
+    );
+    return RootRouteResult.fromMap(res);
+  }
+
+  Future<RootRouteResult> rootCloneRouteStop() async {
+    final res = await methodChannel.invokeMethod<Map<dynamic, dynamic>>(
+      'rootCloneRouteStop',
+    );
+    return RootRouteResult.fromMap(res);
+  }
+
   Future<RootRouteResult> rootVpnRouteCleanupStale() async {
     final res = await methodChannel.invokeMethod<Map<dynamic, dynamic>>(
       'rootVpnRouteCleanupStale',

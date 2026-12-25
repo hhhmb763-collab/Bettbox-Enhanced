@@ -233,6 +233,40 @@ extension GlobalStateTasks on GlobalState {
         return;
       }
     }
+    final accessControl = config.vpnProps.accessControl;
+    if (RootVpnRoute.cloneRouteNeeded(
+      accessEnable: accessControl.enable,
+      acceptMode: accessControl.mode == AccessControlMode.acceptSelected,
+      currentList: accessControl.currentList,
+    )) {
+      // Clone apps (ColorOS user 999/10) enter the same VPN TUN via
+      // root uid routes, following the access-control mode.
+      final res = await RootVpnRoute.startCloneRoute(
+        accessEnable: accessControl.enable,
+        acceptMode: accessControl.mode == AccessControlMode.acceptSelected,
+        currentList: accessControl.currentList,
+      );
+      if (!res.ok) {
+        startTime = null;
+        await RootVpnRoute.stopCloneRoute();
+        if (await RootVpnRoute.enabled) {
+          await RootVpnRoute.stopRoute();
+        }
+        await clashCore.stopListener();
+        await service?.stopVpn();
+        stopUpdateTasks();
+        final zh = Intl.getCurrentLocale().toLowerCase().startsWith('zh');
+        await showMessage(
+          title: zh ? '分身软件代理失败' : 'Clone app routing failed',
+          message: TextSpan(
+            text:
+                '${res.message}\n\n'
+                '${zh ? 'VPN 已停止，避免分身软件直连。请确认已在 KernelSU / Magisk 给本 App 授权 root 后重试。' : 'The VPN was stopped so clone apps do not silently go direct. Grant root to this app in KernelSU / Magisk and retry.'}',
+          ),
+        );
+        return;
+      }
+    }
     final prefs = await preferences.sharedPreferencesCompleter.future;
     await prefs?.setBool('is_vpn_running', true);
 
@@ -266,6 +300,9 @@ extension GlobalStateTasks on GlobalState {
 
   Future<void> handleStop([bool includeVpnService = true]) async {
     startTime = null;
+    if (RootVpnRoute.cloneDetected) {
+      await RootVpnRoute.stopCloneRoute();
+    }
     if (await RootVpnRoute.enabled) {
       // Remove the root route before the VPN TUN goes away.
       final res = await RootVpnRoute.stopRoute();

@@ -163,12 +163,12 @@ class BettboxVpnService : VpnService(), BaseServiceInterface {
         if (accessControl.enable) {
             when (accessControl.mode) {
                 AccessControlMode.acceptSelected -> {
-                    (accessControl.acceptList + packageName).filter { it.isNotBlank() }.distinct().forEach { appPkg ->
+                    (accessControl.acceptList + packageName).filter { it.isNotBlank() && !it.contains(':') }.distinct().forEach { appPkg ->
                         runCatching { addAllowedApplication(appPkg) }
                             .onFailure { Log.e(TAG, "Failed to allow package $appPkg: ${it.message}", it) }
                     }
                 }
-                AccessControlMode.rejectSelected -> (accessControl.rejectList - packageName).filter { it.isNotBlank() }.distinct().forEach { appPkg ->
+                AccessControlMode.rejectSelected -> (accessControl.rejectList - packageName).filter { it.isNotBlank() && !it.contains(':') }.distinct().forEach { appPkg ->
                     runCatching { addDisallowedApplication(appPkg) }
                         .onFailure { Log.e(TAG, "Failed to disallow package $appPkg: ${it.message}", it) }
                 }

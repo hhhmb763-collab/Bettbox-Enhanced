@@ -73,8 +73,30 @@ extension AppControllerSettings on AppController {
     if (!forceRefresh && cached.isNotEmpty) return cached;
 
     final packages = await app.getPackages(forceRefresh: forceRefresh);
-    _ref.read(packagesProvider.notifier).value = packages;
-    return packages;
+    var merged = packages;
+    if (system.isAndroid) {
+      // ColorOS clone apps (user 999/10) as separate entries keyed
+      // "userId:packageName"; without root this degrades to main
+      // apps only and the reason lands in the enhanced-tools log.
+      final clones = await RootVpnRoute.enumerateClones();
+      if (clones != null && clones.isNotEmpty) {
+        final labels = {for (final e in packages) e.packageName: e.label};
+        final existing = packages.map((e) => e.packageName).toSet();
+        merged = [
+          ...packages,
+          for (final clone in clones)
+            if (!existing.contains(clone.key))
+              Package(
+                packageName: clone.key,
+                label: '${labels[clone.packageName] ?? clone.packageName}（分身）',
+                system: false,
+                internet: true,
+              ),
+        ];
+      }
+    }
+    _ref.read(packagesProvider.notifier).value = merged;
+    return merged;
   }
 
   void updateStart() {

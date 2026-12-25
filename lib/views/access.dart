@@ -48,7 +48,10 @@ Future<String?> _getPackageIconPath(
   return _packageIconPathPending.putIfAbsent(packageName, () async {
     try {
       final path = await app.getPackageIconPath(
-        packageName,
+        // Clone entries are "userId:packageName"; icon is the main app's.
+        packageName.contains(':')
+            ? packageName.split(':').last
+            : packageName,
         forceRefresh: forceRefresh,
       );
       _cachePackageIconPath(packageName, path);
@@ -406,11 +409,11 @@ class _AccessViewState extends ConsumerState<AccessView>
           (state) => state.copyWith.accessControl(
             acceptList: withVisible(
               state.accessControl.acceptList,
-              (item) => !china.contains(item),
+              (item) => !china.contains(item.split(':').last),
             ),
             rejectList: withVisible(
               state.accessControl.rejectList,
-              china.contains,
+              (item) => china.contains(item.split(':').last),
             ),
           ),
         );

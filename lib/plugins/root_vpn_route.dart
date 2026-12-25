@@ -25,6 +25,8 @@ class RootVpnRoute {
   static const _enabledKey = 'root_non_app_vpn_route_enabled';
   static const _logsKey = 'root_non_app_vpn_route_logs';
   static const _maxLogs = 300;
+  static const _cloneDetectedKey = 'clone_apps_detected';
+  static bool _cloneDetected = false;
 
   static bool _enabled = false;
   static final List<String> _logs = [];
@@ -44,6 +46,7 @@ class RootVpnRoute {
     if (!system.isAndroid) return;
     final prefs = await preferences.sharedPreferencesCompleter.future;
     _enabled = prefs?.getBool(_enabledKey) ?? false;
+    _cloneDetected = prefs?.getBool(_cloneDetectedKey) ?? false;
     if (!_logsLoaded) {
       _logsLoaded = true;
       _logs
@@ -124,7 +127,7 @@ class RootVpnRoute {
   /// kernel rule outlives the TUN. Remove that stale rule; keep it
   /// while the VPN is still running.
   static Future<void> cleanupStaleRoute() async {
-    if (!enabledCached) return;
+    if (!enabledCached && !_cloneDetected) return;
     final res = await service?.rootVpnRouteCleanupStale();
     if (res != null && res.message.contains('stale rule removed')) {
       log('检测到非正常停止残留规则，已自动清理');
@@ -141,7 +144,125 @@ class RootVpnRoute {
     log('移除路由${result.ok ? '成功' : '失败'}: ${result.message}');
     return result;
   }
+  // ---------------------------------------------------------- clone apps
+
+  /// ColorOS app clones run as Android user 999 (sometimes 10), so
+  /// the main user's VpnService access control cannot capture them.
+  /// Clone entries are stored in the access-control lists as
+  /// "userId:packageName" (main entries stay plain package names)
+  /// and routed into the VPN by root uid rules, like non-app uids.
+  static bool get cloneDetected => system.isAndroid && _cloneDetected;
+
+  static bool isCloneKey(String entry) =>
+      RegExp(r'^\d+:.+').hasMatch(entry);
+
+  /// Whether starting the VPN needs root clone routing: checked
+  /// clone entries in whitelist mode, or any detected clone when
+  /// access control is off (global, like main apps) or in
+  /// blacklist mode (all clones except checked ones).
+  static bool cloneRouteNeeded({
+    required bool accessEnable,
+    required bool acceptMode,
+    required List<String> currentList,
+  }) {
+    if (!system.isAndroid) return false;
+    if (accessEnable && acceptMode) {
+      return currentList.any(isCloneKey);
+    }
+    return _cloneDetected;
+  }
+
+  /// Enumerates clone apps via root. Without root this fails and
+  /// callers degrade to main apps only.
+  static Future<List<CloneApp>?> enumerateClones() async {
+    final res = await service?.rootClonePackages();
+    if (res == null || !res.ok) {
+      log('[分身] 枚举分身应用失败（需要 root 授权）: ${res?.message ?? 'unavailable'}');
+      return null;
+    }
+    final clones = <CloneApp>[];
+    for (final line in res.message.split('\n')) {
+      final parts = line.trim().split(' ');
+      if (parts.length != 3) continue;
+      final userId = int.tryParse(parts[0]);
+      final uid = int.tryParse(parts[2]);
+      // Skip system-uid entries; only real clone apps (appId >= 10000).
+      if (userId == null || uid == null || uid % 100000 < 10000) continue;
+      clones.add(
+        CloneApp(userId: userId, packageName: parts[1], uid: uid),
+      );
+    }
+    if (clones.isNotEmpty && !_cloneDetected) {
+      _cloneDetected = true;
+      final prefs = await preferences.sharedPreferencesCompleter.future;
+      await prefs?.setBool(_cloneDetectedKey, true);
+    }
+    log('[分身] 检测到 ${clones.length} 个分身应用');
+    return clones;
+  }
+
+  /// Adds root uid routes for the clone apps that should be
+  /// proxied under the current access-control mode. Access control
+  /// off = global, so all clones are proxied like main apps.
+  static Future<RootRouteResult> startCloneRoute({
+    required bool accessEnable,
+    required bool acceptMode,
+    required List<String> currentList,
+  }) async {
+    final clones = await enumerateClones();
+    if (clones == null) {
+      return const RootRouteResult(
+        ok: false,
+        message: 'clone enumeration failed, root required',
+      );
+    }
+    final checked = currentList.where(isCloneKey).toSet();
+    final desired = clones.where((clone) {
+      if (!accessEnable) return true;
+      return acceptMode
+          ? checked.contains(clone.key)
+          : !checked.contains(clone.key);
+    }).toList();
+    log(
+      '[分身] 访问控制${accessEnable ? (acceptMode ? '白名单' : '黑名单') : '未开启（全局）'}，'
+      '代理 ${desired.length}/${clones.length} 个分身应用，添加 uid 路由…',
+    );
+    if (desired.isEmpty) {
+      return const RootRouteResult(ok: true, message: 'no clone apps to proxy');
+    }
+    final res = await service?.rootCloneRouteStart(
+      desired.map((e) => e.uid).toList(),
+    );
+    final result =
+        res ??
+        const RootRouteResult(ok: false, message: 'clone route unavailable');
+    log('[分身] 添加路由${result.ok ? '成功' : '失败'}:\n${result.message}');
+    return result;
+  }
+
+  static Future<RootRouteResult> stopCloneRoute() async {
+    log('[分身] 移除分身 uid 路由规则…');
+    final res = await service?.rootCloneRouteStop();
+    final result =
+        res ??
+        const RootRouteResult(ok: false, message: 'clone route unavailable');
+    log('[分身] 移除路由${result.ok ? '成功' : '失败'}: ${result.message}');
+    return result;
+  }
 }
+
+class CloneApp {
+  final int userId;
+  final String packageName;
+  final int uid;
+
+  const CloneApp({
+    required this.userId,
+    required this.packageName,
+    required this.uid,
+  });
+
+  String get key => '$userId:$packageName';
 
 class RootRouteResult {
   final bool ok;
@@ -184,6 +305,7 @@ class RootAutoLaunch {
     if (!system.isAndroid) return;
     final prefs = await preferences.sharedPreferencesCompleter.future;
     _enabled = prefs?.getBool(_enabledKey) ?? false;
+    _cloneDetected = prefs?.getBool(_cloneDetectedKey) ?? false;
   }
 
   /// Installs/removes the service.d script. Returns the result;
