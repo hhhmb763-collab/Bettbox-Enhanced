@@ -47,7 +47,7 @@ import java.util.Set;
 public class MainActivity extends Activity {
     private static final String TAG = "HideVpnProbe";
     private static final String APP_VERSION = "1.0.0";
-    private static final String BASELINE_PREFS = "hidevpn_probe_baseline_v2";
+    private static final String BASELINE_PREFS = "hidevpn_probe_baseline_v3";
     private static final int TRANSPORT_VPN = NetworkCapabilities.TRANSPORT_VPN;
     private static final int CAP_NOT_VPN = NetworkCapabilities.NET_CAPABILITY_NOT_VPN;
     private static final int TYPE_VPN = 17;
@@ -244,8 +244,7 @@ public class MainActivity extends Activity {
             @Override
             public void onLinkPropertiesChanged(Network network, LinkProperties lp) {
                 callbackDataSeen = true;
-                if (lp != null && (isVpnInterfaceName(lp.getInterfaceName())
-                        || lp.getHttpProxy() != null)) {
+                if (lp != null && linkPropertiesExposeCoveredVpn(lp)) {
                     callbackVpnSeen = true;
                 }
                 recordEvent(label + " onLinkPropertiesChanged " + network
@@ -450,68 +449,39 @@ public class MainActivity extends Activity {
 
         report.callbackVpn = callbackVpnSeen;
         report.callbacksChecked = callbackDataSeen;
-        boolean coveredJava = report.javaVpnCapabilities
-                || report.javaVpnLinkProperties
-                || report.javaVpnNetworkInfo
-                || report.javaVpnInterface
-                || report.callbackVpn;
-        boolean additional = report.javaCapabilitiesListVpn
-                || report.javaHttpProxy
-                || report.filesystemVpnInterface
-                || report.nativeIfAddrsVpn;
+        CoverageSection covered = new CoverageSection();
+        covered.row("NetworkCapabilities",
+                report.capabilitiesChecked, report.javaVpnCapabilities);
+        covered.row("NetworkCapabilities.getCapabilities()",
+                report.capabilitiesListChecked, report.javaCapabilitiesListVpn);
+        covered.row("LinkProperties (interface/addresses/routes)",
+                report.linkPropertiesChecked, report.javaVpnLinkProperties);
+        covered.row("NetworkInfo",
+                report.networkInfoChecked, report.javaVpnNetworkInfo);
+        covered.row("Java NetworkInterface",
+                report.javaInterfaceChecked, report.javaVpnInterface);
+        covered.row("callbacks (since registration)",
+                report.callbacksChecked, report.callbackVpn);
+        covered.row("settings mention VPN",
+                report.settingsChecked, report.javaVpnSettings);
+
+        CoverageSection additional = new CoverageSection();
+        additional.row("HTTP proxy",
+                report.httpProxyChecked, report.javaHttpProxy);
+        additional.row("DNS servers (LinkProperties.getDnsServers())",
+                report.dnsChecked, report.javaVpnDns);
+        additional.row("Procfs/sysfs (Java read)",
+                report.filesystemChecked, report.filesystemVpnInterface);
+        additional.row("Native getifaddrs (JNI)",
+                report.nativeIfAddrsChecked, report.nativeIfAddrsVpn);
+
         StringBuilder out = new StringBuilder();
         out.append("=== MODULE-COVERED JAVA SURFACES ===\n");
-        out.append("total: ")
-                .append(combinedState(
-                        coveredJava,
-                        report.capabilitiesChecked,
-                        report.linkPropertiesChecked,
-                        report.networkInfoChecked,
-                        report.javaInterfaceChecked,
-                        report.callbacksChecked,
-                        report.settingsChecked))
-                .append('\n');
-        out.append("  NetworkCapabilities: ")
-                .append(stateLabel(report.capabilitiesChecked, report.javaVpnCapabilities))
-                .append('\n');
-        out.append("  LinkProperties: ")
-                .append(stateLabel(report.linkPropertiesChecked, report.javaVpnLinkProperties))
-                .append('\n');
-        out.append("  NetworkInfo: ")
-                .append(stateLabel(report.networkInfoChecked, report.javaVpnNetworkInfo))
-                .append('\n');
-        out.append("  Java NetworkInterface: ")
-                .append(stateLabel(report.javaInterfaceChecked, report.javaVpnInterface))
-                .append('\n');
-        out.append("  callbacks (since registration): ")
-                .append(stateLabel(report.callbacksChecked, report.callbackVpn))
-                .append('\n');
-        out.append("  settings mention VPN: ")
-                .append(stateLabel(report.settingsChecked, report.javaVpnSettings))
-                .append('\n');
+        out.append("total: ").append(covered.total()).append('\n');
+        out.append(covered.rows);
         out.append("\n=== ADDITIONAL / UNCOVERED SURFACES ===\n");
-        out.append("total: ")
-                .append(combinedState(
-                        additional,
-                        report.capabilitiesListChecked,
-                        report.httpProxyChecked,
-                        report.filesystemChecked,
-                        report.nativeIfAddrsChecked))
-                .append('\n');
-        out.append("  NetworkCapabilities.getCapabilities(): ")
-                .append(stateLabel(
-                        report.capabilitiesListChecked, report.javaCapabilitiesListVpn))
-                .append('\n');
-        out.append("  HTTP proxy: ")
-                .append(stateLabel(report.httpProxyChecked, report.javaHttpProxy))
-                .append('\n');
-        out.append("  Procfs/sysfs (Java read): ")
-                .append(stateLabel(
-                        report.filesystemChecked, report.filesystemVpnInterface))
-                .append('\n');
-        out.append("  Native getifaddrs (JNI): ")
-                .append(stateLabel(report.nativeIfAddrsChecked, report.nativeIfAddrsVpn))
-                .append('\n');
+        out.append("total: ").append(additional.total()).append('\n');
+        out.append(additional.rows);
         out.append("legend: DETECTED / checked, none / NOT CHECKED\n");
         out.append("\nThis is a module-coverage probe, not proof that VPN is undetectable.\n");
         out.append("For independent validation, also run a third-party VPN detector app.\n");
@@ -598,30 +568,24 @@ public class MainActivity extends Activity {
         }
         report.linkPropertiesChecked = true;
         report.httpProxyChecked = true;
+        if (linkPropertiesExposeCoveredVpn(lp)) {
+            report.javaVpnLinkProperties = true;
+        }
         String interfaceName = lp.getInterfaceName();
         b.append("interfaceName=").append(interfaceName);
-        if (isVpnInterfaceName(interfaceName)) {
-            report.javaVpnLinkProperties = true;
-        }
         List<LinkAddress> addresses = lp.getLinkAddresses();
         b.append(", linkAddresses=").append(addresses);
-        String addressText = String.valueOf(addresses).toLowerCase(Locale.ROOT);
-        if (addressText.contains("198.51.100.") || addressText.contains("fdfe:dcba")) {
-            report.javaVpnLinkProperties = true;
-        }
         List<RouteInfo> routes = lp.getRoutes();
         b.append(", routes=").append(routes);
-        String routeText = String.valueOf(routes).toLowerCase(Locale.ROOT);
-        for (String vpnPrefix : VPN_IF_PREFIXES) {
-            if (routeText.contains(vpnPrefix)) {
-                report.javaVpnLinkProperties = true;
-                break;
+        try {
+            List<InetAddress> dns = lp.getDnsServers();
+            report.dnsChecked = true;
+            b.append(", dns=").append(dns);
+            if (dnsExposesVpn(dns)) {
+                report.javaVpnDns = true;
             }
-        }
-        List<InetAddress> dns = lp.getDnsServers();
-        b.append(", dns=").append(dns);
-        if (String.valueOf(dns).contains("198.51.100.")) {
-            report.javaVpnLinkProperties = true;
+        } catch (Throwable t) {
+            b.append(", dns=<error:").append(t.getClass().getSimpleName()).append('>');
         }
         ProxyInfo httpProxy = lp.getHttpProxy();
         b.append(", httpProxy=").append(describeProxy(httpProxy));
@@ -629,6 +593,34 @@ public class MainActivity extends Activity {
             report.javaHttpProxy = true;
         }
         b.append(", toString=").append(lp).append('\n');
+    }
+
+    /** Signals HideVpnModule clears; DNS and HTTP proxy are reported as uncovered. */
+    private static boolean linkPropertiesExposeCoveredVpn(LinkProperties lp) {
+        if (lp == null) return false;
+        if (isVpnInterfaceName(lp.getInterfaceName())) return true;
+        String addressText = String.valueOf(lp.getLinkAddresses())
+                .toLowerCase(Locale.ROOT);
+        if (addressText.contains("198.51.100.") || addressText.contains("fdfe:dcba")) {
+            return true;
+        }
+        String routeText = String.valueOf(lp.getRoutes()).toLowerCase(Locale.ROOT);
+        for (String vpnPrefix : VPN_IF_PREFIXES) {
+            if (routeText.contains(vpnPrefix)) return true;
+        }
+        return false;
+    }
+
+    private static boolean dnsExposesVpn(List<InetAddress> dns) {
+        if (dns == null) return false;
+        for (InetAddress address : dns) {
+            if (address == null) continue;
+            String text = String.valueOf(address.getHostAddress()).toLowerCase(Locale.ROOT);
+            if (text.contains("198.51.100.") || text.contains("fdfe:dcba")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void appendProxy(
@@ -801,16 +793,6 @@ public class MainActivity extends Activity {
         return detected ? "DETECTED" : "checked, none";
     }
 
-    private static String combinedState(boolean detected, boolean... checked) {
-        int checkedCount = 0;
-        for (boolean value : checked) {
-            if (value) checkedCount++;
-        }
-        if (detected) return "DETECTED (" + checkedCount + "/" + checked.length + " checked)";
-        if (checkedCount == checked.length) return "checked, none";
-        return "INCOMPLETE (" + checkedCount + "/" + checked.length + " checked)";
-    }
-
     private static boolean isErrorList(List<String> values) {
         return values != null && values.size() == 1
                 && values.get(0) != null && values.get(0).startsWith("<");
@@ -857,6 +839,8 @@ public class MainActivity extends Activity {
                         stateCode(report.capabilitiesListChecked, report.javaCapabilitiesListVpn))
                 .putInt("httpProxy",
                         stateCode(report.httpProxyChecked, report.javaHttpProxy))
+                .putInt("dns",
+                        stateCode(report.dnsChecked, report.javaVpnDns))
                 .putInt("filesystem",
                         stateCode(report.filesystemChecked, report.filesystemVpnInterface))
                 .putInt("nativeIfAddrs",
@@ -883,7 +867,10 @@ public class MainActivity extends Activity {
         appendComparison(out, "NetworkCapabilities",
                 prefs.getInt("capabilities", 0),
                 stateCode(report.capabilitiesChecked, report.javaVpnCapabilities));
-        appendComparison(out, "LinkProperties",
+        appendComparison(out, "NetworkCapabilities.getCapabilities()",
+                prefs.getInt("capabilitiesList", 0),
+                stateCode(report.capabilitiesListChecked, report.javaCapabilitiesListVpn));
+        appendComparison(out, "LinkProperties (interface/addresses/routes)",
                 prefs.getInt("linkProperties", 0),
                 stateCode(report.linkPropertiesChecked, report.javaVpnLinkProperties));
         appendComparison(out, "NetworkInfo",
@@ -898,12 +885,12 @@ public class MainActivity extends Activity {
         appendComparison(out, "settings",
                 prefs.getInt("settings", 0),
                 stateCode(report.settingsChecked, report.javaVpnSettings));
-        appendComparison(out, "getCapabilities",
-                prefs.getInt("capabilitiesList", 0),
-                stateCode(report.capabilitiesListChecked, report.javaCapabilitiesListVpn));
         appendComparison(out, "HTTP proxy",
                 prefs.getInt("httpProxy", 0),
                 stateCode(report.httpProxyChecked, report.javaHttpProxy));
+        appendComparison(out, "DNS",
+                prefs.getInt("dns", 0),
+                stateCode(report.dnsChecked, report.javaVpnDns));
         appendComparison(out, "Procfs/sysfs",
                 prefs.getInt("filesystem", 0),
                 stateCode(report.filesystemChecked, report.filesystemVpnInterface));
@@ -937,6 +924,31 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static final class CoverageSection {
+        private final StringBuilder rows = new StringBuilder();
+        private boolean detected;
+        private int checkedCount;
+        private int rowCount;
+
+        void row(String label, boolean checked, boolean found) {
+            rowCount++;
+            if (checked) {
+                checkedCount++;
+                if (found) detected = true;
+            }
+            rows.append("  ").append(label).append(": ")
+                    .append(stateLabel(checked, found)).append('\n');
+        }
+
+        String total() {
+            if (detected) {
+                return "DETECTED (" + checkedCount + "/" + rowCount + " checked)";
+            }
+            if (checkedCount == rowCount) return "checked, none";
+            return "INCOMPLETE (" + checkedCount + "/" + rowCount + " checked)";
+        }
+    }
+
     private static final class Report {
         final StringBuilder body = new StringBuilder();
         boolean javaVpnCapabilities;
@@ -944,6 +956,7 @@ public class MainActivity extends Activity {
         boolean javaVpnNetworkInfo;
         boolean javaVpnInterface;
         boolean javaVpnSettings;
+        boolean javaVpnDns;
         boolean javaHttpProxy;
         boolean filesystemVpnInterface;
         boolean javaCapabilitiesListVpn;
@@ -955,6 +968,7 @@ public class MainActivity extends Activity {
         boolean javaInterfaceChecked;
         boolean callbacksChecked;
         boolean settingsChecked;
+        boolean dnsChecked;
         boolean capabilitiesListChecked;
         boolean httpProxyChecked;
         boolean filesystemChecked;
