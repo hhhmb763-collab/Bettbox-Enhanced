@@ -263,6 +263,7 @@ class CloneApp {
   });
 
   String get key => '$userId:$packageName';
+}
 
 class RootRouteResult {
   final bool ok;
