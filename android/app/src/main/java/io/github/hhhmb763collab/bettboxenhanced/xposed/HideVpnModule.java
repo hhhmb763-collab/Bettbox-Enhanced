@@ -1,5 +1,6 @@
 package io.github.hhhmb763collab.bettboxenhanced.xposed;
 
+import android.content.pm.ApplicationInfo;
 import android.net.ConnectivityManager;
 import android.net.LinkProperties;
 import android.net.Network;
@@ -10,6 +11,7 @@ import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface;
 
+import java.io.File;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -35,11 +37,14 @@ import java.util.WeakHashMap;
  *  - LinkProperties: VPN interface name (tun/wg/...) shown as wlan0.
  *  - NetworkInterface enumeration: VPN interfaces removed.
  *
+ * A small native library also hooks common JNI/native interface
+ * enumeration paths (getifaddrs, if_nameindex, if_nametoindex,
+ * if_indextoname and ioctl(SIOCGIFCONF)).  Direct /proc, /sys, DNS and
+ * proxy reads remain outside this module's coverage.
+ *
  * This only affects detection inside scoped apps. Routing, the VPN
- * itself and unscoped apps are untouched. Native detection
- * (getifaddrs, /proc/net/dev) is outside what a Java module can cover.
- * In root transparent-proxy mode there is no VPN at all, so scoped
- * apps see no VPN either way.
+ * itself and unscoped apps are untouched.  In root transparent-proxy
+ * mode there is no VPN at all, so scoped apps see no VPN either way.
  */
 public class HideVpnModule extends XposedModule {
 
@@ -65,6 +70,7 @@ public class HideVpnModule extends XposedModule {
             return;
         }
         ClassLoader cl = param.getDefaultClassLoader();
+        loadNativeHooks(pkg);
         installCapabilitiesHooks(cl);
         installNetworkInfoHooks(cl);
         installLinkPropertiesHooks(cl);
@@ -73,6 +79,39 @@ public class HideVpnModule extends XposedModule {
         installNetworkInterfaceHooks();
         installSettingsHooks(cl);
         log(Log.INFO, TAG, "hide-vpn hooks in " + pkg + " count=" + installedHooks);
+    }
+
+    /**
+     * Loads the native interface hooks from this module APK.  The first
+     * lookup works when LSPosed exposes the module libraries through the
+     * injected class loader; the fallback uses the module's own
+     * nativeLibraryDir when the target app does not see that path.
+     * This runs once in every injected target process, so multiple
+     * scoped apps each get their own in-process hooks.
+     */
+    private void loadNativeHooks(String pkg) {
+        try {
+            System.loadLibrary("bettboxhidevpn");
+            log(Log.INFO, TAG, "native JNI hook library loaded for " + pkg);
+            return;
+        } catch (Throwable first) {
+            try {
+                ApplicationInfo info = getModuleApplicationInfo();
+                String nativeDir = info == null ? null : info.nativeLibraryDir;
+                if (nativeDir != null) {
+                    File library = new File(nativeDir, "libbettboxhidevpn.so");
+                    if (library.isFile()) {
+                        System.load(library.getAbsolutePath());
+                        log(Log.INFO, TAG,
+                                "native JNI hook library loaded from module path for " + pkg);
+                        return;
+                    }
+                }
+            } catch (Throwable fallback) {
+                log(Log.WARN, TAG, "native JNI hook fallback failed for " + pkg, fallback);
+            }
+            log(Log.WARN, TAG, "native JNI hook not loaded for " + pkg, first);
+        }
     }
 
     // ------------------------------------------------------- capabilities
