@@ -31,6 +31,14 @@ android {
         targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        externalNativeBuild {
+            // Flutter configures packaging through splits.abi, so setting
+            // ndk.abiFilters here conflicts with --split-per-abi. Restrict
+            // just this module's CMake build to the shipped ABI.
+            cmake {
+                abiFilters += "arm64-v8a"
+            }
+        }
     }
 
     signingConfigs {
@@ -64,6 +72,13 @@ android {
         resources {
             // libxposed module metadata must survive packaging verbatim.
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
         }
     }
 

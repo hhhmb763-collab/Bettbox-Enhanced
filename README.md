@@ -55,9 +55,9 @@ ColorOS 应用分身运行在独立用户（通常为 user 999，个别机型为
 
 本 App 同时是 LSPosed 模块（libxposed API 102）。在 LSPosed 中启用模块并勾选需要隐藏 VPN 的 App，然后强停并重启目标 App。每个被勾选的 App 进程会分别加载 Hook，未勾选的 App 不受影响。
 
-当前构建覆盖 Java 层常见检测，包括 `NetworkCapabilities` 的 VPN 传输标记、`NetworkInfo` 类型、`LinkProperties` 接口名、`NetworkInterface` 枚举、VPN 相关系统设置和网络回调。
+当前构建覆盖 Java 层常见检测，包括 `NetworkCapabilities` 的 VPN 传输标记、`NetworkInfo` 类型、`LinkProperties` 接口名、`NetworkInterface` 枚举、VPN 相关系统设置和网络回调。native/JNI 层还会在每个作用域进程里额外隐藏常用网卡枚举，包括 `getifaddrs`、`if_nameindex`、`if_nametoindex`、`if_indextoname` 和 `ioctl(SIOCGIFCONF)`。
 
-以下检测仍可能发现 VPN：native/JNI 直接调用 `getifaddrs`、读取 `/proc` 或 `/sys`、DNS、HTTP 代理等。该模块用于降低常见检测的命中率，不能保证所有 App 都无法检测。
+以下检测仍可能发现 VPN：直接读 `/proc` 或 `/sys`、DNS、HTTP 代理、原始 netlink，以及 32 位目标进程的 native Hook。该模块用于降低常见检测的命中率，不能保证所有 App 都无法检测。
 
 ### 诊断日志（非App/分身）
 

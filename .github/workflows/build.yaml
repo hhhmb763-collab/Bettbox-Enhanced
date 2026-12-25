@@ -28,13 +28,20 @@ jobs:
           fetch-depth: 1
 
       # Tool/download caches: next builds reuse these instead of
-      # re-downloading NDK, Rust, pub/Gradle/Go deps and rule assets.
+      # re-downloading NDK, CMake, Rust, pub/Gradle/Go deps and rule assets.
       - name: Cache Android NDK
         id: cache-android-ndk
         uses: actions/cache/restore@v4
         with:
           path: /usr/local/lib/android/sdk/ndk/28.2.13676358
           key: android-ndk-28.2.13676358-${{ runner.os }}
+
+      - name: Cache Android CMake
+        id: cache-android-cmake
+        uses: actions/cache/restore@v4
+        with:
+          path: /usr/local/lib/android/sdk/cmake/3.22.1
+          key: android-cmake-3.22.1-${{ runner.os }}
 
       - name: Cache Rust toolchain and crates
         id: cache-rust-toolchain-and-crates
@@ -152,6 +159,14 @@ jobs:
           [ -d "${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}" ] || yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${NDK_VERSION}" >/dev/null 2>&1 || true
           echo "ANDROID_NDK=${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
 
+      - name: Setup Android CMake
+        shell: bash
+        run: |
+          CMAKE_VERSION="3.22.1"
+          CMAKE_BIN="${ANDROID_SDK_ROOT}/cmake/${CMAKE_VERSION}/bin/cmake"
+          [ -x "$CMAKE_BIN" ] || yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --install "cmake;${CMAKE_VERSION}" >/dev/null 2>&1 || true
+          test -x "$CMAKE_BIN" || { echo "::error::CMake ${CMAKE_VERSION} is not installed"; exit 1; }
+
       - name: Setup Golang
         uses: actions/setup-go@v6
         with:
@@ -192,7 +207,8 @@ jobs:
           echo "APK=$APK"
           ls -lh "$APK"
           # LSPosed module metadata and entry must be inside the APK.
-          unzip -l "$APK" | grep -E 'META-INF/xposed/(module.prop|java_init.list|scope.list)'
+          unzip -l "$APK" | grep -E 'META-INF/xposed/(module.prop|java_init.list|scope.list|native_init.list)'
+          unzip -l "$APK" | grep -q 'lib/arm64-v8a/libbettboxhidevpn.so'
           # arm64 native libs only.
           unzip -l "$APK" | grep 'lib/' | awk '{print $4}' | cut -d/ -f2 | sort -u
 
@@ -205,6 +221,13 @@ jobs:
         with:
           path: /usr/local/lib/android/sdk/ndk/28.2.13676358
           key: android-ndk-28.2.13676358-${{ runner.os }}
+
+      - name: Save cache android cmake
+        if: github.ref == 'refs/heads/main' && steps.cache-android-cmake.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /usr/local/lib/android/sdk/cmake/3.22.1
+          key: android-cmake-3.22.1-${{ runner.os }}
 
       - name: Save cache rust toolchain and crates
         if: github.ref == 'refs/heads/main' && steps.cache-rust-toolchain-and-crates.outputs.cache-hit != 'true'

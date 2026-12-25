@@ -66,6 +66,7 @@ app.*.map.json
 /android/app/release
 
 /android/core/.cxx
+/android/app/.cxx
 /android/.kotlin/
 
 #libclash

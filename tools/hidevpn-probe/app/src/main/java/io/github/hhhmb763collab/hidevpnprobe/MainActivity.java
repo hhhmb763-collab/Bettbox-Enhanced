@@ -462,6 +462,8 @@ public class MainActivity extends Activity {
                 report.networkInfoChecked, report.javaVpnNetworkInfo);
         covered.row("Java 网卡列表（NetworkInterface）",
                 report.javaInterfaceChecked, report.javaVpnInterface);
+        covered.row("原生网卡列表（JNI getifaddrs）",
+                report.nativeIfAddrsChecked, report.nativeIfAddrsVpn);
         covered.row("注册后收到的网络变化回调",
                 report.callbacksChecked, report.callbackVpn);
         covered.row("系统设置里是否出现 VPN",
@@ -474,11 +476,9 @@ public class MainActivity extends Activity {
                 report.dnsChecked, report.javaVpnDns);
         additional.row("直接读 /proc、/sys 里的网卡文件",
                 report.filesystemChecked, report.filesystemVpnInterface);
-        additional.row("原生网卡列表（JNI getifaddrs）",
-                report.nativeIfAddrsChecked, report.nativeIfAddrsVpn);
 
         StringBuilder out = new StringBuilder();
-        out.append("=== 模块应该能隐藏的 Java 检测项 ===\n");
+        out.append("=== 模块应该能隐藏的检测项 ===\n");
         out.append("总结果：").append(covered.total()).append('\n');
         out.append(covered.rows);
         out.append("\n=== 模块不管、仍可能查出来的检测项 ===\n");
