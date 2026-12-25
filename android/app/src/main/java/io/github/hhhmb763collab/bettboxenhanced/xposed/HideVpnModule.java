@@ -55,8 +55,13 @@ public class HideVpnModule extends XposedModule {
     private static final int NET_CAPABILITY_NOT_VPN = 15;
     private static final int TYPE_WIFI = 1;
     private static final int TYPE_VPN = 17;
+    private static final int NATIVE_HOOK_COUNT = 5;
 
     private int installedHooks;
+    private boolean nativeLibraryLoaded;
+    private int nativeHookCount = -1;
+
+    private static native int nativeEnsureHooks();
 
     @Override
     public void onPackageLoaded(XposedModuleInterface.PackageLoadedParam param) {
@@ -90,11 +95,12 @@ public class HideVpnModule extends XposedModule {
      * scoped apps each get their own in-process hooks.
      */
     private void loadNativeHooks(String pkg) {
+        Throwable loadError = null;
         try {
             System.loadLibrary("bettboxhidevpn");
-            log(Log.INFO, TAG, "native JNI hook library loaded for " + pkg);
-            return;
+            nativeLibraryLoaded = true;
         } catch (Throwable first) {
+            loadError = first;
             try {
                 ApplicationInfo info = getModuleApplicationInfo();
                 String nativeDir = info == null ? null : info.nativeLibraryDir;
@@ -102,16 +108,55 @@ public class HideVpnModule extends XposedModule {
                     File library = new File(nativeDir, "libbettboxhidevpn.so");
                     if (library.isFile()) {
                         System.load(library.getAbsolutePath());
-                        log(Log.INFO, TAG,
-                                "native JNI hook library loaded from module path for " + pkg);
-                        return;
+                        nativeLibraryLoaded = true;
                     }
                 }
             } catch (Throwable fallback) {
                 log(Log.WARN, TAG, "native JNI hook fallback failed for " + pkg, fallback);
             }
-            log(Log.WARN, TAG, "native JNI hook not loaded for " + pkg, first);
         }
+        if (!nativeLibraryLoaded) {
+            log(Log.WARN, TAG, "native JNI hook library not loaded for " + pkg, loadError);
+            return;
+        }
+        reportNativeHookState(pkg);
+    }
+
+    /**
+     * A successful System.loadLibrary() only proves the .so was mapped.  The
+     * framework must have entered native_init for the libc hooks to exist, so
+     * ask the library itself for the exact installed count.
+     */
+    private int reportNativeHookState(String pkg) {
+        try {
+            int count = nativeEnsureHooks();
+            nativeHookCount = count;
+            if (count == NATIVE_HOOK_COUNT) {
+                log(Log.INFO, TAG, "native hooks ready (" + count + "/"
+                        + NATIVE_HOOK_COUNT + ") for " + pkg);
+            } else if (count >= 0) {
+                log(Log.WARN, TAG, "native hooks incomplete (" + count + "/"
+                        + NATIVE_HOOK_COUNT + ") for " + pkg);
+            } else {
+                log(Log.WARN, TAG,
+                        "native library loaded but LSPosed native_init did not run for " + pkg);
+            }
+            return count;
+        } catch (Throwable t) {
+            nativeHookCount = -1;
+            log(Log.WARN, TAG,
+                    "native library loaded but hook status check failed for " + pkg, t);
+            return -1;
+        }
+    }
+
+    @Override
+    public void onPackageReady(XposedModuleInterface.PackageReadyParam param) {
+        if (!param.isFirstPackage() || !nativeLibraryLoaded
+                || nativeHookCount >= NATIVE_HOOK_COUNT) {
+            return;
+        }
+        reportNativeHookState(param.getPackageName());
     }
 
     // ------------------------------------------------------- capabilities

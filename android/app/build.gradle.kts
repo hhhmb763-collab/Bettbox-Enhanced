@@ -31,6 +31,10 @@ android {
         targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        ndk {
+            // The release pipeline and native hook both ship arm64 only.
+            abiFilters += "arm64-v8a"
+        }
     }
 
     signingConfigs {

@@ -2,6 +2,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <ifaddrs.h>
+#include <jni.h>
 #include <linux/sockios.h>
 #include <net/if.h>
 #include <stdarg.h>
@@ -31,7 +32,17 @@ static unsigned int (*g_orig_if_nametoindex)(const char *) = NULL;
 static char *(*g_orig_if_indextoname)(unsigned int, char *) = NULL;
 static struct if_nameindex *(*g_orig_if_nameindex)(void) = NULL;
 static int (*g_orig_ioctl)(int, int, ...) = NULL;
-static int g_hooks_installed = 0;
+static volatile int g_native_init_called = 0;
+static volatile unsigned int g_installed_mask = 0;
+
+enum {
+    HOOK_GETIFADDRS = 0,
+    HOOK_IF_NAMEINDEX = 1,
+    HOOK_IF_NAMETOINDEX = 2,
+    HOOK_IF_INDEXTONAME = 3,
+    HOOK_IOCTL = 4,
+    HOOK_COUNT = 5,
+};
 
 static const char *const kVpnPrefixes[] = {
         "tun", "tap", "wg", "ppp", "ipsec", "utun", "xfrm", "l2tp", "pptp", "vpn", "gre",
@@ -223,6 +234,50 @@ static int fake_ioctl(int fd, int request, ...) {
     return result;
 }
 
+static int install_missing(const char *symbol, void *replacement,
+                           void **backup, unsigned int bit) {
+    if ((g_installed_mask & bit) != 0) return 1;
+    if (install_hook(symbol, replacement, backup) != 0) return 0;
+    g_installed_mask |= bit;
+    return 1;
+}
+
+static int installed_hook_count(void) {
+    int count = 0;
+    for (int i = 0; i < HOOK_COUNT; ++i) {
+        if ((g_installed_mask & (1u << i)) != 0) ++count;
+    }
+    return count;
+}
+
+static int ensure_hooks(void) {
+    if (!g_native_init_called || g_hook_func == NULL) return -1;
+    if (g_orig_freeifaddrs == NULL) {
+        g_orig_freeifaddrs =
+                (void (*)(struct ifaddrs *)) resolve_symbol("freeifaddrs");
+    }
+
+    install_missing("getifaddrs", (void *) fake_getifaddrs,
+                    (void **) &g_orig_getifaddrs, 1u << HOOK_GETIFADDRS);
+    install_missing("if_nameindex", (void *) fake_if_nameindex,
+                    (void **) &g_orig_if_nameindex, 1u << HOOK_IF_NAMEINDEX);
+    install_missing("if_nametoindex", (void *) fake_if_nametoindex,
+                    (void **) &g_orig_if_nametoindex, 1u << HOOK_IF_NAMETOINDEX);
+    install_missing("if_indextoname", (void *) fake_if_indextoname,
+                    (void **) &g_orig_if_indextoname, 1u << HOOK_IF_INDEXTONAME);
+    install_missing("ioctl", (void *) fake_ioctl,
+                    (void **) &g_orig_ioctl, 1u << HOOK_IOCTL);
+    return installed_hook_count();
+}
+
+JNIEXPORT jint JNICALL
+Java_io_github_hhhmb763collab_bettboxenhanced_xposed_HideVpnModule_nativeEnsureHooks(
+        JNIEnv *env, jclass type) {
+    (void) env;
+    (void) type;
+    return ensure_hooks();
+}
+
 static void on_library_loaded(const char *name, void *handle) {
     (void) name;
     (void) handle;
@@ -234,25 +289,11 @@ NativeOnModuleLoaded native_init(const NativeAPIEntries *entries) {
         __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "native_init missing hook API");
         return on_library_loaded;
     }
-    if (g_hooks_installed) return on_library_loaded;
 
     g_hook_func = entries->hook_func;
-    g_orig_freeifaddrs = (void (*)(struct ifaddrs *)) resolve_symbol("freeifaddrs");
-
-    int installed = 0;
-    installed += install_hook("getifaddrs", (void *) fake_getifaddrs,
-                              (void **) &g_orig_getifaddrs) == 0;
-    installed += install_hook("if_nameindex", (void *) fake_if_nameindex,
-                              (void **) &g_orig_if_nameindex) == 0;
-    installed += install_hook("if_nametoindex", (void *) fake_if_nametoindex,
-                              (void **) &g_orig_if_nametoindex) == 0;
-    installed += install_hook("if_indextoname", (void *) fake_if_indextoname,
-                              (void **) &g_orig_if_indextoname) == 0;
-    installed += install_hook("ioctl", (void *) fake_ioctl,
-                              (void **) &g_orig_ioctl) == 0;
-
-    g_hooks_installed = 1;
+    g_native_init_called = 1;
+    int installed = ensure_hooks();
     __android_log_print(ANDROID_LOG_INFO, LOG_TAG,
-                        "native interface hooks installed: %d/5", installed);
+                        "native_init hooks: %d/%d", installed, HOOK_COUNT);
     return on_library_loaded;
 }

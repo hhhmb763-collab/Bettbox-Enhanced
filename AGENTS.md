@@ -5,11 +5,12 @@
 ## 构建方式
 
 - 云端构建 only（GitHub Actions `.github/workflows/build.yaml`）：推送 `v*` 标签触发，只构建一次安卓 arm64 release 并自动发布 Release（含 APK 与 `sha256sums.txt`）；main 推送不构建发布包。
+- CMake 3.22.1 由 workflow 缓存并在缺失时安装；App 的 native 构建固定 `arm64-v8a`（发布也只带 arm64），不要删除 `defaultConfig.ndk.abiFilters`，否则会重复编四个 ABI。
 - 打 tag 前先 push main 并确认远程 head 一致，再单独推 tag，避免 tag 构建旧代码。
 - 构建缓存：main 保存、tag 恢复（tag 作用域缓存下个 tag 读不到）；缓存含 NDK/Rust/Pub/Gradle/Go/规则文件。
 - Analyze 步骤覆盖增强层文件并运行 `flutter test test/plugins/clone_apps_test.dart`。
 - Release notes 放 `release-notes/v<版本>.md`，只写本版 3–5 条短句，一条一行，只写关键变化。
-- 签名密钥只在 GitHub Secrets，不进仓库、不复述。发布后核验：资产存在、文件名带版本、仅 arm64-v8a、含 `META-INF/xposed/` 元数据、apksigner verify 通过、sha256 与 `sha256sums.txt` 一致。
+- 签名密钥只在 GitHub Secrets，不进仓库、不复述。发布后核验：资产存在、文件名带版本、仅 arm64-v8a、含 `META-INF/xposed/` 元数据（含 `native_init.list`）和 `libbettboxhidevpn.so`、apksigner verify 通过、sha256 与 `sha256sums.txt` 一致。
 - 本地构建入口 `dart setup.dart android --arch arm64 --env stable`，产物 `dist/`；日常发布不走本地。
 
 ## 目录结构（增强层）
