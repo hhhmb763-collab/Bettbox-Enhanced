@@ -21,6 +21,7 @@ val hasReleaseSigning = releaseStoreFile != null &&
 android {
     namespace = "io.github.hhhmb763collab.hidevpnprobe"
     compileSdk = 35
+    ndkVersion = "28.2.13676358"
 
     defaultConfig {
         applicationId = "io.github.hhhmb763collab.hidevpnprobe"
@@ -59,5 +60,12 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
 }
