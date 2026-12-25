@@ -1,0 +1,55 @@
+name: HideVpn Probe
+
+# Manual-only build for the standalone HideVpn probe test app.
+# Does not affect the main release workflow (build.yaml).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Android NDK
+        uses: actions/cache/restore@v4
+        with:
+          path: /usr/local/lib/android/sdk/ndk/28.2.13676358
+          key: android-ndk-28.2.13676358-${{ runner.os }}
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: 'gradle'
+          cache-dependency-path: tools/hidevpn-probe/**/*.gradle.kts
+
+      - name: Setup Android SDK packages
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          [ -d "$SDK/ndk/28.2.13676358" ] || yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358"
+          [ -d "$SDK/cmake/3.22.1" ] || yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "cmake;3.22.1"
+          [ -d "$SDK/platforms/android-35" ] || yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35"
+          echo "ANDROID_NDK=$SDK/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Build probe debug APK
+        working-directory: tools/hidevpn-probe
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --stacktrace
+          mkdir -p "$GITHUB_WORKSPACE/probe-out"
+          cp app/build/outputs/apk/debug/app-debug.apk \
+            "$GITHUB_WORKSPACE/probe-out/HideVpnProbe-1.0.0-debug.apk"
+          ls -l "$GITHUB_WORKSPACE/probe-out"
+
+      - name: Upload probe APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: HideVpnProbe-1.0.0-debug
+          path: probe-out/HideVpnProbe-1.0.0-debug.apk
+          if-no-files-found: error
