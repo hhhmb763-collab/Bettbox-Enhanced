@@ -160,6 +160,9 @@ bool _matchTrackerInfo(
         meta.destinationIP.toLowerCase().contains(query) ||
         meta.process.toLowerCase().contains(query) ||
         meta.network.toLowerCase().contains(query) ||
+        // Clone connections are searchable by 分身 and by uid.
+        (item.isCloneProcess && '分身'.contains(query)) ||
+        (meta.uid != 0 && meta.uid.toString().contains(query)) ||
         item.chains.any((c) => c.toLowerCase().contains(query));
     if (!matchesQuery) return false;
   }
@@ -167,7 +170,12 @@ bool _matchTrackerInfo(
     final process = item.metadata.process;
     final chains = item.chains;
     final matchesKeywords = keywords.every(
-      (kw) => process == kw || chains.contains(kw),
+      (kw) =>
+          process == kw ||
+          // Clone icon keyword is "userId:packageName".
+          (item.isCloneProcess &&
+              kw == '${item.cloneUserId}:$process') ||
+          chains.contains(kw),
     );
     if (!matchesKeywords) return false;
   }

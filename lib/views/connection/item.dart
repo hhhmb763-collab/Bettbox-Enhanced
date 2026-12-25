@@ -17,6 +17,30 @@ import 'package:bett_box/providers/providers.dart';
 part 'item/process_icon.dart';
 part 'item/detail.dart';
 
+/// Main-app labels by package name, loaded once (no root needed) so
+/// clone connections can show 「应用名（分身）」 instead of the package.
+Map<String, String>? _packageLabels;
+Future<Map<String, String>>? _packageLabelsFuture;
+
+Future<String?> _cloneLabel(String packageName) async {
+  if (packageName.isEmpty) return null;
+  final cached = _packageLabels;
+  if (cached != null) return cached[packageName];
+  _packageLabelsFuture ??= app
+      .getPackages()
+      .then((packages) {
+        return _packageLabels = {
+          for (final e in packages) e.packageName: e.label,
+        };
+      })
+      .catchError((_) {
+        _packageLabelsFuture = null;
+        return <String, String>{};
+      });
+  final labels = await _packageLabelsFuture;
+  return labels?[packageName];
+}
+
 class TrackerInfoItem extends ConsumerWidget {
   final TrackerInfo trackerInfo;
   final Function(String)? onClickKeyword;
@@ -93,10 +117,11 @@ class TrackerInfoItem extends ConsumerWidget {
     );
   }
 
-  String _getSourceText(TrackerInfo trackerInfo) {
-    final progress = trackerInfo.progressText.isNotEmpty
-        ? '${trackerInfo.progressText} · '
-        : '';
+  String _getSourceText(TrackerInfo trackerInfo, [String? cloneLabel]) {
+    final progressText = trackerInfo.isCloneProcess
+        ? '${trackerInfo.processDisplay(cloneLabel)}(${trackerInfo.metadata.uid})'
+        : trackerInfo.progressText;
+    final progress = progressText.isNotEmpty ? '$progressText · ' : '';
     if (showSpeed) {
       final upSpeed = TrafficValue(value: trackerInfo.uploadSpeed).toString();
       final downSpeed = TrafficValue(value: trackerInfo.downloadSpeed)
@@ -149,15 +174,31 @@ class TrackerInfoItem extends ConsumerWidget {
           ],
         ),
         const SizedBox(height: 4),
-        Text(
-          _getSourceText(trackerInfo),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: context.textTheme.bodyMedium?.copyWith(
-            fontSize: 12.5,
-            color: onSurfaceVariant.withValues(alpha: 0.8 * alphaFactor),
+        if (trackerInfo.isCloneProcess &&
+            trackerInfo.metadata.process.isNotEmpty)
+          FutureBuilder<String?>(
+            future: _cloneLabel(trackerInfo.metadata.process),
+            initialData: _packageLabels?[trackerInfo.metadata.process],
+            builder: (context, snapshot) => Text(
+              _getSourceText(trackerInfo, snapshot.data),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: context.textTheme.bodyMedium?.copyWith(
+                fontSize: 12.5,
+                color: onSurfaceVariant.withValues(alpha: 0.8 * alphaFactor),
+              ),
+            ),
+          )
+        else
+          Text(
+            _getSourceText(trackerInfo),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: context.textTheme.bodyMedium?.copyWith(
+              fontSize: 12.5,
+              color: onSurfaceVariant.withValues(alpha: 0.8 * alphaFactor),
+            ),
           ),
-        ),
       ],
     );
     final chains = trackerInfo.chains;
@@ -205,6 +246,11 @@ class TrackerInfoItem extends ConsumerWidget {
             process: trackerInfo.metadata.process,
             path: trackerInfo.metadata.processPath,
             port: trackerInfo.metadata.destinationPort,
+            // Clone icon filters by clone key so main/clone of the
+            // same package stay separate.
+            keyword: trackerInfo.isCloneProcess
+                ? '${trackerInfo.cloneUserId}:${trackerInfo.metadata.process}'
+                : null,
             onClick: onClickKeyword,
             dimmed: dimmed,
           )

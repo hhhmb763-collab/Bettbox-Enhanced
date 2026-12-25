@@ -88,6 +88,7 @@ class ConnectionProcessIcon extends StatefulWidget {
   final String process;
   final String path;
   final String port;
+  final String? keyword;
   final Function(String)? onClick;
   final bool dimmed;
 
@@ -96,6 +97,7 @@ class ConnectionProcessIcon extends StatefulWidget {
     required this.process,
     required this.path,
     required this.port,
+    this.keyword,
     this.onClick,
     this.dimmed = false,
   });
@@ -142,7 +144,7 @@ class _ConnectionProcessIconState extends State<ConnectionProcessIcon> {
       child: GestureDetector(
         onTap: () {
           if (widget.process.isEmpty) return;
-          widget.onClick?.call(widget.process);
+          widget.onClick?.call(widget.keyword ?? widget.process);
         },
         child: Container(
           width: _processIconSize.toDouble(),

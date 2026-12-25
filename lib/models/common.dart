@@ -102,13 +102,31 @@ extension TrackerInfoExt on TrackerInfo {
     return text;
   }
 
-  String get progressText {
+  /// ColorOS clone apps run as Android user 999 (sometimes 10), so
+  /// their uid is userId * 100000 + appId.
+  bool get isCloneProcess {
+    final userId = metadata.uid ~/ 100000;
+    return userId == 999 || userId == 10;
+  }
+
+  int get cloneUserId => metadata.uid ~/ 100000;
+
+  /// Display name for the process; clone apps get a （分身） suffix,
+  /// using the main app's label when known.
+  String processDisplay([String? label]) {
     final process = metadata.process;
+    if (!isCloneProcess) return process;
+    final name = (label != null && label.isNotEmpty) ? label : process;
+    if (name.isEmpty) return '分身应用';
+    return '$name（分身）';
+  }
+
+  String get progressText {
     final uid = metadata.uid;
     if (uid != 0) {
-      return '$process($uid)';
+      return '${processDisplay()}($uid)';
     }
-    return process;
+    return metadata.process;
   }
 }
 

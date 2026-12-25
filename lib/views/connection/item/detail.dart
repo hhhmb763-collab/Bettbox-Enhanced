@@ -21,12 +21,14 @@ class TrackerInfoDetailView extends ConsumerWidget
   }
 
   String _getProgressText(TrackerInfo info) {
-    final process = info.metadata.process;
     final uid = info.metadata.uid;
     if (uid != 0) {
-      return '$process($uid)';
+      final label = info.isCloneProcess
+          ? _packageLabels?[info.metadata.process]
+          : null;
+      return '${info.processDisplay(label)}($uid)';
     }
-    return process;
+    return info.metadata.process;
   }
 
   String? _getInboundText(Metadata metadata) {

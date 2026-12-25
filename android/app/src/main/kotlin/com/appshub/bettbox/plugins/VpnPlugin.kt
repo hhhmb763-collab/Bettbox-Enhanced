@@ -943,10 +943,27 @@ data object VpnPlugin {
         if (nextUid == -1) {
             return@runCatching ""
         }
-        uidPageNameMap.getOrPut(nextUid) {
-            BettboxApplication.getAppContext().packageManager?.getPackagesForUid(nextUid)
-                ?.firstOrNull() ?: ""
+        uidPageNameMap[nextUid]?.let { return@runCatching it }
+        val packageManager = BettboxApplication.getAppContext().packageManager
+        var packageName = packageManager?.getPackagesForUid(nextUid)?.firstOrNull()
+        if (packageName.isNullOrEmpty()) {
+            // ColorOS clone apps run as user 999 (sometimes 10);
+            // getPackagesForUid returns null across users, so map the
+            // clone uid back to the main app via its appId. Without
+            // this, clone connections show an empty process and no icon.
+            val userId = nextUid / 100000
+            if (userId == 999 || userId == 10) {
+                packageName = packageManager
+                    ?.getPackagesForUid(nextUid % 100000)
+                    ?.firstOrNull()
+            }
         }
+        val resolved = packageName ?: ""
+        // Only cache hits so a transient miss can resolve later.
+        if (resolved.isNotEmpty()) {
+            uidPageNameMap[nextUid] = resolved
+        }
+        resolved
     }.getOrElse {
         android.util.Log.e("VpnPlugin", "resolverProcess error: ${it.message}")
         ""
