@@ -134,7 +134,9 @@ object RootVpnRoute {
 
     fun stopClone(): Result {
         val res = runSuScript(
-            cloneCleanupScript() + "\necho '--- ip rule after clone cleanup (relevant) ---'\nip rule show | grep -E '^[[:space:]]*(0|1000|8000|8001):|999[0-9]{5}|lookup tun'",
+            cloneCleanupScript() +
+                "\necho '--- ip rule after clone cleanup (relevant) ---'\n" +
+                "ip rule show | grep -E '^[[:space:]]*(0|1000|8000|8001):|999[0-9]{5}|lookup tun' || true",
             timeoutSec = 20,
         ) ?: return Result(false, "su not found or timed out")
         return Result(res.first == 0, "[exit=${res.first}]\n${res.second.trim()}")
@@ -169,7 +171,10 @@ object RootVpnRoute {
     fun stop(): Result {
         val res = runSuScript(
             cleanupScript() + "\n" + cloneCleanupScript() +
-                "\necho '--- ip rule after cleanup (relevant) ---'\nip rule show | grep -E '^[[:space:]]*(0|1000|8000|8001):|999[0-9]{5}|lookup tun'\necho '--- ip -6 rule after cleanup (relevant) ---'\nip -6 rule show | grep -E '^[[:space:]]*(0|1000|8000|8001):|999[0-9]{5}|lookup tun'",
+                "\necho '--- ip rule after cleanup (relevant) ---'\n" +
+                "ip rule show | grep -E '^[[:space:]]*(0|1000|8000|8001):|999[0-9]{5}|lookup tun' || true\n" +
+                "echo '--- ip -6 rule after cleanup (relevant) ---'\n" +
+                "ip -6 rule show | grep -E '^[[:space:]]*(0|1000|8000|8001):|999[0-9]{5}|lookup tun' || true",
             timeoutSec = 20,
         ) ?: return Result(false, "su not found or timed out")
         Log.i(TAG, "stop exit=${res.first}")

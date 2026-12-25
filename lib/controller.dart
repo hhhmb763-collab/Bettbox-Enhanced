@@ -737,6 +737,14 @@ class AppController {
 
   Future<void> savePreferences() async {
     debouncer.cancel(FunctionTag.savePreferences);
+    if (system.isAndroid) {
+      final accessControl = globalState.config.vpnProps.accessControl;
+      await RootVpnRoute.updateColdStartPlan(
+        accessEnable: accessControl.enable,
+        acceptMode: accessControl.mode == AccessControlMode.acceptSelected,
+        currentList: accessControl.currentList,
+      );
+    }
     await preferences.saveConfig(globalState.config);
     await globalState.syncColdStart();
   }

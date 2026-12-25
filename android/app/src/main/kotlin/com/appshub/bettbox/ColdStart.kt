@@ -2,8 +2,10 @@ package com.appshub.bettbox
 
 import android.content.Context
 import android.net.VpnService
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.widget.Toast
 import com.appshub.bettbox.core.Core
 import com.appshub.bettbox.models.VpnOptions
@@ -11,6 +13,7 @@ import com.appshub.bettbox.modules.SmartAutoStop
 import com.appshub.bettbox.plugins.AppPlugin
 import com.appshub.bettbox.plugins.ServicePlugin
 import com.appshub.bettbox.plugins.VpnPlugin
+import com.appshub.bettbox.rootroute.RootVpnRoute
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -41,6 +44,9 @@ object ColdStart {
     private const val KEY_SCRIPT_PATH = "script_path"
     private const val FLUTTER_PREFS = "FlutterSharedPreferences"
     private const val KEY_VPN_RUNNING = "flutter.is_vpn_running"
+    private const val KEY_SKIP_SYSTEM_PROXY = "flutter.cold_start_skip_system_proxy"
+    private const val KEY_CLONE_UIDS = "flutter.cold_start_clone_uids"
+    private const val KEY_NON_APP_ROUTE = "flutter.root_non_app_vpn_route_enabled"
     private const val BUILD_TIMEOUT_MS = 30_000L
     private const val SMART_CHECK_DELAY_MS = 2_000L
     private const val GC_DELAY_MS = 30_000L
@@ -54,6 +60,10 @@ object ColdStart {
 
     private val prefs by lazy {
         BettboxApplication.getAppContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    private val flutterPrefs by lazy {
+        BettboxApplication.getAppContext().getSharedPreferences(FLUTTER_PREFS, Context.MODE_PRIVATE)
     }
 
     @Volatile
@@ -155,13 +165,14 @@ object ColdStart {
 
     fun stop() {
         toast(snapshot()?.stopTip.orEmpty())
-        BettboxApplication.getAppContext()
-            .getSharedPreferences(FLUTTER_PREFS, Context.MODE_PRIVATE)
-            .edit()
+        flutterPrefs.edit()
             .putBoolean(KEY_VPN_RUNNING, false)
             .apply()
-        scope.launch { Core.stopListeners() }
-        VpnPlugin.handleStop(force = true)
+        scope.launch {
+            cleanupEnhancedRoutes()
+            Core.stopListeners()
+            withContext(Dispatchers.Main) { VpnPlugin.handleStop(force = true) }
+        }
     }
 
     fun onBuilt() {
@@ -181,15 +192,80 @@ object ColdStart {
         if (message.isNotEmpty()) return fail("Quick start failed: $message")
         val options = vpnOptions() ?: return fail("Read VPN options failed")
         if (options.enable && !vpnPermitted()) return fail("VPN permission required")
+        val skipSystemProxy = Build.VERSION.SDK_INT >= 37 &&
+            flutterPrefs.getBoolean(KEY_SKIP_SYSTEM_PROXY, false)
+        val launchOptions = if (skipSystemProxy) {
+            options.copy(systemProxy = false)
+        } else {
+            options
+        }
+        if (skipSystemProxy) {
+            Log.i(TAG, "Cold start: skipping VPN HTTP proxy for covered clones")
+        }
         GlobalState.isNotificationHighPriority = snapshot.highPriorityNotification
-        withContext(Dispatchers.Main) { VpnPlugin.handleStart(options) }
+        withContext(Dispatchers.Main) { VpnPlugin.handleStart(launchOptions) }
         SmartAutoStop.check(delayMs = SMART_CHECK_DELAY_MS)
         if (snapshot.speedNotification) {
             VpnPlugin.handleUpdateNotificationSpeed(snapshot.profileName, "↑0B/s ↓0B/s")
         }
         Core.startListeners()
+        if (launchOptions.enable) {
+            scope.launch { applyEnhancedRoutes() }
+        }
         scheduleCleanup()
     }
+
+    /// The Dart start path cannot run during a headless cold start.
+    /// Apply the plan persisted by RootVpnRoute: internal non-app
+    /// route plus root uid routes for the selected clone apps.
+    private suspend fun applyEnhancedRoutes() {
+        val nonApp = nonAppRouteEnabled()
+        val cloneUids = configuredCloneUids()
+        if (!nonApp && cloneUids.isEmpty()) return
+        if (nonApp) {
+            val result = RootVpnRoute.start()
+            if (result.ok) {
+                Log.i(TAG, "Cold start: non-app route applied")
+            } else {
+                Log.e(TAG, "Cold start: non-app route failed: ${result.message}")
+            }
+        }
+        if (cloneUids.isNotEmpty()) {
+            val result = RootVpnRoute.startClone(cloneUids)
+            if (result.ok) {
+                Log.i(TAG, "Cold start: clone route applied for $cloneUids")
+            } else {
+                Log.e(TAG, "Cold start: clone route failed for $cloneUids: ${result.message}")
+            }
+        }
+    }
+
+    private suspend fun cleanupEnhancedRoutes() {
+        val nonApp = nonAppRouteEnabled()
+        val cloneUids = configuredCloneUids()
+        if (cloneUids.isNotEmpty()) {
+            val result = RootVpnRoute.stopClone()
+            if (!result.ok) {
+                Log.w(TAG, "Cold start stop: clone route cleanup failed: ${result.message}")
+            }
+        }
+        if (nonApp) {
+            val result = RootVpnRoute.stop()
+            if (!result.ok) {
+                Log.w(TAG, "Cold start stop: non-app route cleanup failed: ${result.message}")
+            }
+        }
+    }
+
+    private fun nonAppRouteEnabled(): Boolean =
+        flutterPrefs.getBoolean(KEY_NON_APP_ROUTE, false)
+
+    private fun configuredCloneUids(): List<Int> =
+        flutterPrefs.getString(KEY_CLONE_UIDS, "")
+            .orEmpty()
+            .split(',')
+            .mapNotNull { it.trim().toIntOrNull() }
+            .distinct()
 
     private fun scheduleCleanup() {
         cleanupJob?.cancel()

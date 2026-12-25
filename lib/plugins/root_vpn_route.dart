@@ -33,6 +33,9 @@ class RootVpnRoute {
   static const _maxLogs = 1000;
   static const _cloneDetectedKey = 'clone_apps_detected';
   static const _cloneCacheKey = 'clone_apps_cache';
+  static const _coldStartSkipSystemProxyKey =
+      'cold_start_skip_system_proxy';
+  static const _coldStartCloneUidsKey = 'cold_start_clone_uids';
   static bool _cloneDetected = false;
   static List<CloneApp> _cloneCache = const [];
 
@@ -76,6 +79,59 @@ class RootVpnRoute {
     final prefs = await preferences.sharedPreferencesCompleter.future;
     await prefs?.setBool(_enabledKey, value);
     log('开关${value ? '打开' : '关闭'}');
+  }
+
+  /// Persists the small amount of state the Kotlin cold-start path
+  /// needs before Dart runs. The shared_preferences plugin stores
+  /// the keys in FlutterSharedPreferences.xml with a "flutter."
+  /// prefix, which ColdStart.kt reads directly.
+  static Future<void> _persistColdStartPlan({
+    bool? skipSystemProxy,
+    Iterable<int>? cloneUids,
+  }) async {
+    final prefs = await preferences.sharedPreferencesCompleter.future;
+    if (skipSystemProxy != null) {
+      await prefs?.setBool(_coldStartSkipSystemProxyKey, skipSystemProxy);
+    }
+    if (cloneUids != null) {
+      await prefs?.setString(_coldStartCloneUidsKey, cloneUids.join(','));
+    }
+  }
+
+  /// Refreshes the cold-start plan from the current access-control
+  /// settings and clone cache. Called when preferences are saved so
+  /// a following root autostart does not use an outdated plan.
+  static Future<void> updateColdStartPlan({
+    required bool accessEnable,
+    required bool acceptMode,
+    required List<String> currentList,
+  }) async {
+    if (!system.isAndroid) return;
+    await load();
+    final checked = currentList.where(isCloneKey).toSet();
+    final desired = _cloneCache.where((clone) {
+      if (!accessEnable) return true;
+      return acceptMode
+          ? checked.contains(clone.key)
+          : !checked.contains(clone.key);
+    }).map((clone) => clone.uid).toList();
+    final acceptList = accessEnable && acceptMode
+        ? currentList
+        : const <String>[];
+    final rejectList = accessEnable && !acceptMode
+        ? currentList
+        : const <String>[];
+    final covered = clonesCoveredByVpn(
+      accessEnable: accessEnable,
+      acceptMode: acceptMode,
+      acceptList: acceptList,
+      rejectList: rejectList,
+      clones: _cloneCache,
+    );
+    await _persistColdStartPlan(
+      skipSystemProxy: covered,
+      cloneUids: desired,
+    );
   }
 
   // ---------------------------------------------------------------- log
@@ -362,6 +418,7 @@ class RootVpnRoute {
           : !checked.contains(clone.key);
     }).toList();
     _lastCloneUids = desired.map((e) => e.uid).toList();
+    await _persistColdStartPlan(cloneUids: _lastCloneUids);
     logSection('分身路由计划');
     log(
       '[分身] 访问控制${accessEnable ? (acceptMode ? '白名单' : '黑名单') : '未开启（全局）'}，'
@@ -435,6 +492,7 @@ class RootVpnRoute {
             '$before -> $desiredUids，补齐路由…',
           );
           _lastCloneUids = desiredUids.toList();
+          await _persistColdStartPlan(cloneUids: _lastCloneUids);
           if (desiredUids.isEmpty) return;
           final res = await service?.rootCloneRouteStart(_lastCloneUids);
           log(
@@ -497,6 +555,7 @@ class RootVpnRoute {
       '(${_cloneCache.map((c) => c.key).join(', ')})，'
       '勾选分身 ${acceptList.where(isCloneKey).join(', ')}',
     );
+    await _persistColdStartPlan(skipSystemProxy: covered);
     return covered;
   }
 

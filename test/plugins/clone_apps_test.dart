@@ -173,6 +173,18 @@ void main() {
         isTrue,
       );
     });
+
+    test('checked clone entry is ignored while access control is off', () {
+      expect(
+        _covered(
+          accessEnable: false,
+          acceptMode: true,
+          acceptList: const ['999:com.example.chat'],
+          clones: const [],
+        ),
+        isFalse,
+      );
+    });
   });
 
   group('CloneApp cache', () {

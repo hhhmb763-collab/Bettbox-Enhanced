@@ -37,13 +37,6 @@ class CloneApp {
   int get hashCode => Object.hash(userId, packageName, uid);
 }
 
-/// Whether any clone app is covered by the VPN under the current
-/// access-control mode. Android resolves an allowed main package to
-/// every user, so a clone whose main package is allowed (or not
-/// rejected) is inside the VPN uid set even without a clone entry.
-/// Blacklist granularity therefore follows the main package, same
-/// as the system: rejecting only the "999:" entry does not remove
-/// the clone from the VPN.
 /// Union of the persisted cache and a fresh enumeration. At boot
 /// the clone user (999) may not be ready yet and `pm list` returns
 /// only a subset (e.g. WebView); replacing the cache with that
@@ -61,6 +54,13 @@ List<CloneApp> mergeCloneApps(
   return byKey.values.toList();
 }
 
+/// Whether any clone app is covered by the VPN under the current
+/// access-control mode. Android resolves an allowed main package to
+/// every user, so a clone whose main package is allowed (or not
+/// rejected) is inside the VPN uid set even without a clone entry.
+/// Blacklist granularity therefore follows the main package, same
+/// as the system: rejecting only the "999:" entry does not remove
+/// the clone from the VPN.
 bool clonesCoveredByVpn({
   required bool accessEnable,
   required bool acceptMode,
@@ -68,11 +68,13 @@ bool clonesCoveredByVpn({
   required List<String> rejectList,
   required List<CloneApp> clones,
 }) {
-  if (acceptMode &&
+  if (accessEnable &&
+      acceptMode &&
       acceptList.any((entry) => RegExp(r'^\d+:.+').hasMatch(entry))) {
-    // A checked clone entry means the user wants that clone
-    // proxied; skip the loopback proxy even when enumeration has
-    // not confirmed the clone yet (boot, user 999 not ready).
+    // A checked clone entry in whitelist mode means the user wants
+    // that clone proxied; skip the loopback proxy even when
+    // enumeration has not confirmed the clone yet (boot, user 999
+    // not ready). A stale entry must not affect global mode.
     return true;
   }
   if (clones.isEmpty) return false;
