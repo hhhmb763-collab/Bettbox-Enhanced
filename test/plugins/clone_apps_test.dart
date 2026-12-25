@@ -143,6 +143,32 @@ void main() {
     });
   });
 
+  group('checked clone coverage', () {
+    test('checked clone entry covers even with empty cache', () {
+      expect(
+        _covered(
+          accessEnable: true,
+          acceptMode: true,
+          acceptList: const ['999:com.example.chat'],
+          clones: const [],
+        ),
+        isTrue,
+      );
+    });
+
+    test('checked clone entry is ignored while access control is off', () {
+      expect(
+        _covered(
+          accessEnable: false,
+          acceptMode: true,
+          acceptList: const ['999:com.example.chat'],
+          clones: const [],
+        ),
+        isFalse,
+      );
+    });
+  });
+
   group('CloneApp cache', () {
     test('round-trips through cacheLine', () {
       expect(CloneApp.parseCache(_clone.cacheLine), _clone);

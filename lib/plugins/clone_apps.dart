@@ -51,6 +51,15 @@ bool clonesCoveredByVpn({
   required List<String> rejectList,
   required List<CloneApp> clones,
 }) {
+  if (accessEnable &&
+      acceptMode &&
+      acceptList.any((entry) => RegExp(r'^\d+:.+').hasMatch(entry))) {
+    // A checked clone entry in whitelist mode means the user wants
+    // that clone proxied; skip the loopback proxy even when
+    // enumeration has not confirmed the clone yet (boot, user 999
+    // not ready). A stale entry must not affect global mode.
+    return true;
+  }
   if (clones.isEmpty) return false;
   if (!accessEnable) return true;
   if (acceptMode) {
