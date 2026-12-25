@@ -1,0 +1,81 @@
+name: hidevpn-probe
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'tools/hidevpn-probe/**'
+      - '.github/workflows/hidevpn-probe.yaml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform 35
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Setup Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Setup release signing
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "KEYSTORE secret is not configured; release build will fall back to debug signing"
+            exit 0
+          fi
+          echo "$KEYSTORE_B64" | base64 --decode > tools/hidevpn-probe/keystore.jks
+          cat > tools/hidevpn-probe/signing.properties <<EOF
+          storeFile=keystore.jks
+          keyAlias=$KEY_ALIAS
+          storePassword=$STORE_PASSWORD
+          keyPassword=$KEY_PASSWORD
+          EOF
+
+      - name: Gradle version
+        working-directory: tools/hidevpn-probe
+        run: gradle --version
+
+      - name: Build release APK
+        working-directory: tools/hidevpn-probe
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Collect APK
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp tools/hidevpn-probe/app/build/outputs/apk/release/app-release.apk \
+            dist/HideVpnProbe-1.0.0.apk
+          ls -lh dist
+          sha256sum dist/HideVpnProbe-1.0.0.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: HideVpnProbe-android
+          path: dist/HideVpnProbe-1.0.0.apk
