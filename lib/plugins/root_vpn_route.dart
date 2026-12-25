@@ -306,7 +306,6 @@ class RootAutoLaunch {
     if (!system.isAndroid) return;
     final prefs = await preferences.sharedPreferencesCompleter.future;
     _enabled = prefs?.getBool(_enabledKey) ?? false;
-    _cloneDetected = prefs?.getBool(_cloneDetectedKey) ?? false;
   }
 
   /// Installs/removes the service.d script. Returns the result;
