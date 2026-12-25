@@ -11,6 +11,8 @@ import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkInfo;
+import android.net.NetworkRequest;
+import android.net.ProxyInfo;
 import android.net.RouteInfo;
 import android.net.TransportInfo;
 import android.os.Build;
@@ -29,6 +31,9 @@ import java.io.File;
 import java.io.FileReader;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
+import java.net.Proxy;
+import java.net.ProxySelector;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -56,6 +61,8 @@ public class MainActivity extends Activity {
     private String lastReport = "";
     private ConnectivityManager.NetworkCallback networkCallback;
     private boolean callbackRegistered;
+    private ConnectivityManager.NetworkCallback vpnNetworkCallback;
+    private boolean vpnCallbackRegistered;
     private final List<String> callbackEvents =
             Collections.synchronizedList(new ArrayList<String>());
     private volatile boolean callbackVpnSeen;
@@ -94,7 +101,8 @@ public class MainActivity extends Activity {
         root.addView(header);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("检测结果直接显示在下方；网络变化时自动刷新，可滚动阅读或复制。");
+        subtitle.setText("用法：先启动 VPN，未加 LSPosed 作用域运行一次作基线；再把本 App "
+                + "加入 Bettbox 隐藏 VPN 作用域，强停后重开。结果直接显示在下方。");
         subtitle.setTextSize(13f);
         subtitle.setPadding(0, 0, 0, dp(8));
         root.addView(subtitle);
@@ -137,58 +145,91 @@ public class MainActivity extends Activity {
     }
 
     private void registerNetworkCallback() {
-        if (callbackRegistered || connectivityManager == null) return;
-        networkCallback = new ConnectivityManager.NetworkCallback() {
+        if (connectivityManager == null) return;
+        if (!callbackRegistered) {
+            networkCallback = createCallback("default");
+            try {
+                connectivityManager.registerDefaultNetworkCallback(networkCallback);
+                callbackRegistered = true;
+                recordEvent("default callback registered");
+            } catch (Throwable t) {
+                networkCallback = null;
+                recordEvent("default callback register failed: " + t);
+            }
+        }
+
+        if (!vpnCallbackRegistered) {
+            vpnNetworkCallback = createCallback("vpn-request");
+            try {
+                NetworkRequest request = new NetworkRequest.Builder()
+                        .addTransportType(TRANSPORT_VPN)
+                        .removeCapability(CAP_NOT_VPN)
+                        .build();
+                connectivityManager.registerNetworkCallback(request, vpnNetworkCallback);
+                vpnCallbackRegistered = true;
+                recordEvent("vpn-request callback registered");
+            } catch (Throwable t) {
+                vpnNetworkCallback = null;
+                recordEvent("vpn-request callback register failed: " + t);
+            }
+        }
+    }
+
+    private ConnectivityManager.NetworkCallback createCallback(final String label) {
+        return new ConnectivityManager.NetworkCallback() {
             @Override
             public void onAvailable(Network network) {
-                recordEvent("onAvailable " + network);
+                recordEvent(label + " onAvailable " + network);
             }
 
             @Override
             public void onLost(Network network) {
-                recordEvent("onLost " + network);
+                recordEvent(label + " onLost " + network);
             }
 
             @Override
             public void onCapabilitiesChanged(Network network, NetworkCapabilities nc) {
-                if (nc != null && (nc.hasTransport(TRANSPORT_VPN)
-                        || !nc.hasCapability(CAP_NOT_VPN)
-                        || !contains(nc.getCapabilities(), CAP_NOT_VPN))) {
+                if (capabilitiesExposeVpn(nc)) {
                     callbackVpnSeen = true;
                 }
-                recordEvent("onCapabilitiesChanged " + network + " " + capabilitiesSummary(nc));
+                recordEvent(label + " onCapabilitiesChanged " + network
+                        + " " + capabilitiesSummary(nc));
             }
 
             @Override
             public void onLinkPropertiesChanged(Network network, LinkProperties lp) {
-                if (lp != null && isVpnInterfaceName(lp.getInterfaceName())) {
+                if (lp != null && (isVpnInterfaceName(lp.getInterfaceName())
+                        || lp.getHttpProxy() != null)) {
                     callbackVpnSeen = true;
                 }
-                recordEvent("onLinkPropertiesChanged " + network
-                        + " iface=" + (lp == null ? "null" : lp.getInterfaceName()));
+                recordEvent(label + " onLinkPropertiesChanged " + network
+                        + " iface=" + (lp == null ? "null" : lp.getInterfaceName())
+                        + " httpProxy=" + (lp == null ? "null" : lp.getHttpProxy()));
             }
         };
-        try {
-            connectivityManager.registerDefaultNetworkCallback(networkCallback);
-            callbackRegistered = true;
-            recordEvent("callback registered");
-        } catch (Throwable t) {
-            networkCallback = null;
-            recordEvent("callback register failed: " + t);
-        }
     }
 
     private void unregisterNetworkCallback() {
-        if (!callbackRegistered || connectivityManager == null || networkCallback == null) {
-            return;
+        if (connectivityManager == null) return;
+        if (callbackRegistered && networkCallback != null) {
+            try {
+                connectivityManager.unregisterNetworkCallback(networkCallback);
+            } catch (Throwable t) {
+                Log.w(TAG, "unregister default callback failed", t);
+            } finally {
+                callbackRegistered = false;
+                networkCallback = null;
+            }
         }
-        try {
-            connectivityManager.unregisterNetworkCallback(networkCallback);
-        } catch (Throwable t) {
-            Log.w(TAG, "unregisterNetworkCallback failed", t);
-        } finally {
-            callbackRegistered = false;
-            networkCallback = null;
+        if (vpnCallbackRegistered && vpnNetworkCallback != null) {
+            try {
+                connectivityManager.unregisterNetworkCallback(vpnNetworkCallback);
+            } catch (Throwable t) {
+                Log.w(TAG, "unregister vpn-request callback failed", t);
+            } finally {
+                vpnCallbackRegistered = false;
+                vpnNetworkCallback = null;
+            }
         }
     }
 
@@ -202,14 +243,21 @@ public class MainActivity extends Activity {
         Log.i(TAG, "callback: " + event);
         runOnUiThread(() -> {
             if (!isFinishing()) {
-                runChecks();
+                runChecks(false);
             }
         });
     }
 
-    @SuppressWarnings("deprecation")
     private void runChecks() {
+        runChecks(true);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void runChecks(boolean resetCallbackFlag) {
         if (reportView == null || connectivityManager == null) return;
+        if (resetCallbackFlag) {
+            callbackVpnSeen = false;
+        }
 
         Report report = new Report();
         StringBuilder b = report.body;
@@ -219,6 +267,8 @@ public class MainActivity extends Activity {
         b.append("android=").append(Build.VERSION.RELEASE)
                 .append(" (sdk=").append(Build.VERSION.SDK_INT).append(")\n");
         b.append("time=").append(new java.util.Date()).append('\n');
+        b.append("usage=start VPN; run unscoped as baseline; scope this app to HideVpn; "
+                + "force-stop and reopen.\n");
 
         Network active = connectivityManager.getActiveNetwork();
         b.append("\n=== Active network ===\n");
@@ -271,15 +321,17 @@ public class MainActivity extends Activity {
 
         List<String> procNetDev = readProcNetDev();
         List<String> sysNet = readSysNet();
-        b.append("\n=== Native /proc/net/dev ===\n").append(procNetDev).append('\n');
-        b.append("\n=== Native /sys/class/net ===\n").append(sysNet).append('\n');
+        b.append("\n=== Procfs /proc/net/dev (read by Java) ===\n")
+                .append(procNetDev).append('\n');
+        b.append("\n=== Sysfs /sys/class/net (read by Java) ===\n")
+                .append(sysNet).append('\n');
 
         Set<String> nativeNames = new LinkedHashSet<>();
         nativeNames.addAll(procNetDev);
         nativeNames.addAll(sysNet);
         for (String name : nativeNames) {
             if (isVpnInterfaceName(name)) {
-                report.nativeVpnInterface = true;
+                report.filesystemVpnInterface = true;
             }
         }
 
@@ -309,22 +361,61 @@ public class MainActivity extends Activity {
             }
         }
 
+        b.append("\n=== Default proxy ===\n");
+        try {
+            appendProxy(b, report, "default", connectivityManager.getDefaultProxy());
+        } catch (Throwable t) {
+            b.append("error: ").append(t).append('\n');
+        }
+
+        b.append("\n=== Java ProxySelector ===\n");
+        try {
+            ProxySelector selector = ProxySelector.getDefault();
+            if (selector == null) {
+                b.append("null\n");
+            } else {
+                List<Proxy> proxies = selector.select(URI.create("https://example.com/"));
+                b.append(proxies).append('\n');
+                if (proxies != null) {
+                    for (Proxy proxy : proxies) {
+                        if (proxy != null && proxy.type() != Proxy.Type.DIRECT
+                                && proxy.address() != null) {
+                            report.javaHttpProxy = true;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            b.append("error: ").append(t).append('\n');
+        }
+
         boolean javaSeen = report.javaVpnCapabilities
+                || report.javaHttpProxy
                 || report.javaVpnLinkProperties
                 || report.javaVpnNetworkInfo
                 || report.javaVpnInterface;
         StringBuilder out = new StringBuilder();
         out.append("=== VERDICT ===\n");
-        out.append("Java-level VPN indicators: ")
+        out.append("Java-level total: ")
                 .append(javaSeen ? "DETECTED" : "none").append('\n');
-        out.append("Java callback VPN indicators: ")
+        out.append("  capabilities: ")
+                .append(report.javaVpnCapabilities ? "DETECTED" : "none").append('\n');
+        out.append("  HTTP proxy: ")
+                .append(report.javaHttpProxy ? "DETECTED" : "none").append('\n');
+        out.append("  LinkProperties: ")
+                .append(report.javaVpnLinkProperties ? "DETECTED" : "none").append('\n');
+        out.append("  NetworkInfo: ")
+                .append(report.javaVpnNetworkInfo ? "DETECTED" : "none").append('\n');
+        out.append("  Java NetworkInterface: ")
+                .append(report.javaVpnInterface ? "DETECTED" : "none").append('\n');
+        out.append("  callbacks: ")
                 .append(callbackVpnSeen ? "DETECTED" : "none").append('\n');
-        out.append("Native VPN interface indicators: ")
-                .append(report.nativeVpnInterface ? "DETECTED" : "none").append('\n');
+        out.append("  Procfs/sysfs interfaces (Java read): ")
+                .append(report.filesystemVpnInterface ? "DETECTED" : "none").append('\n');
         out.append("VPN-related settings present: ")
                 .append(report.javaVpnSettings ? "yes" : "no").append('\n');
         out.append("Expected with LSPosed scope active: Java and callback indicators none; ")
-                .append("native may still show tun0.\n\n");
+                .append("procfs/sysfs may still show tun0.\n\n");
         out.append(testDetails(report));
 
         lastReport = out.toString();
@@ -361,7 +452,7 @@ public class MainActivity extends Activity {
         boolean notVpn = nc.hasCapability(CAP_NOT_VPN);
         int[] capabilities = nc.getCapabilities();
         boolean capabilitiesHasNotVpn = contains(capabilities, CAP_NOT_VPN);
-        if (vpnTransport || !notVpn || !capabilitiesHasNotVpn) {
+        if (capabilitiesExposeVpn(nc)) {
             report.javaVpnCapabilities = true;
         }
         b.append("hasTransport(VPN)=").append(vpnTransport)
@@ -411,7 +502,30 @@ public class MainActivity extends Activity {
         if (String.valueOf(dns).contains("198.51.100.")) {
             report.javaVpnLinkProperties = true;
         }
+        ProxyInfo httpProxy = lp.getHttpProxy();
+        b.append(", httpProxy=").append(describeProxy(httpProxy));
+        if (httpProxy != null) {
+            report.javaHttpProxy = true;
+        }
         b.append(", toString=").append(lp).append('\n');
+    }
+
+    private static void appendProxy(
+            StringBuilder b, Report report, String prefix, ProxyInfo proxy) {
+        b.append(prefix).append(": ").append(describeProxy(proxy));
+        if (proxy != null) {
+            report.javaHttpProxy = true;
+        }
+        b.append('\n');
+    }
+
+    private static String describeProxy(ProxyInfo proxy) {
+        if (proxy == null) return "null";
+        return "host=" + proxy.getHost()
+                + ", port=" + proxy.getPort()
+                + ", exclusions=" + Arrays.toString(proxy.getExclusionList())
+                + ", valid=" + proxy.isValid()
+                + ", toString=" + proxy;
     }
 
     @SuppressWarnings("deprecation")
@@ -424,13 +538,18 @@ public class MainActivity extends Activity {
         }
         int type = info.getType();
         String typeName = info.getTypeName();
-        if (type == TYPE_VPN || "VPN".equalsIgnoreCase(typeName)) {
+        String subtypeName = info.getSubtypeName();
+        if (type == TYPE_VPN
+                || "VPN".equalsIgnoreCase(typeName)
+                || String.valueOf(info).contains("VPN")
+                || (subtypeName != null
+                && subtypeName.toLowerCase(Locale.ROOT).contains("vpn"))) {
             report.javaVpnNetworkInfo = true;
         }
         b.append("type=").append(type)
                 .append(", typeName=").append(typeName)
                 .append(", state=").append(info.getState())
-                .append(", subtypeName=").append(info.getSubtypeName())
+                .append(", subtypeName=").append(subtypeName)
                 .append(", toString=").append(info).append('\n');
     }
 
@@ -496,6 +615,22 @@ public class MainActivity extends Activity {
         return summary;
     }
 
+    private static boolean capabilitiesExposeVpn(NetworkCapabilities nc) {
+        if (nc == null) return false;
+        if (nc.hasTransport(TRANSPORT_VPN)) return true;
+        if (!nc.hasCapability(CAP_NOT_VPN)) return true;
+        if (!contains(nc.getCapabilities(), CAP_NOT_VPN)) return true;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            TransportInfo info = nc.getTransportInfo();
+            if (info != null
+                    && info.getClass().getSimpleName().toLowerCase(Locale.ROOT).contains("vpn")) {
+                return true;
+            }
+        }
+        String text = String.valueOf(nc);
+        return text.contains("VPN") || text.contains("VpnTransportInfo");
+    }
+
     private static boolean contains(int[] values, int wanted) {
         if (values == null) return false;
         for (int value : values) {
@@ -535,6 +670,7 @@ public class MainActivity extends Activity {
         boolean javaVpnNetworkInfo;
         boolean javaVpnInterface;
         boolean javaVpnSettings;
-        boolean nativeVpnInterface;
+        boolean javaHttpProxy;
+        boolean filesystemVpnInterface;
     }
 }
