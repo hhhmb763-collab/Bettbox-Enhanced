@@ -27,7 +27,7 @@ Bettbox Enhanced 是基于 [appshubcc/Bettbox](https://github.com/appshubcc/Bett
 Android VPN 通常只捕获 App 的流量，chroot Linux 等非 App 进程不会进入 VPN。启用该功能后：
 
 - 启动代理时检测 root，未授权时会提示前往 KernelSU、Magisk 或 APatch 授权；
-- 保留原 VPN，不改变核心与代理协议，通过 root 将 UID 0-9999 的流量也路由进同一个 VPN；
+- 保留原 VPN，不改变核心与代理协议，通过 root 将 UID 0-9999 的流量也路由进同一个 VPN（热点 DNS 代理 UID 1052 除外，避免热点客户端拿到 fake-ip 显示网络不可用）；
 - 停止代理时自动移除相关策略路由；
 - 不启用该功能时完全使用原 VPN，不进行 root 检测。
 

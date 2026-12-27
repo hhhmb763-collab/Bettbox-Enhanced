@@ -36,6 +36,14 @@ object RootVpnRoute {
     private const val CLONE_PRIORITY = "1000"
     private const val LEGACY_CLONE_PRIORITY = "8001"
     private const val UID_RANGE = "0-9999"
+    // AID_DNS_TETHER (1052) is Android's hotspot/tethering DNS proxy.
+    // Its upstream queries must stay on the tether upstream network:
+    // pulling them into the TUN makes dns-hijack answer hotspot
+    // clients with fake-ip addresses (198.18.0.0/15) that their
+    // forwarded traffic can never reach, so clients report the
+    // hotspot as "no internet". Exclude 1052 from the non-app rule.
+    private const val TETHER_DNS_UID = "1052"
+    private val NON_APP_RANGES = listOf("0-1051", "1053-9999")
     private const val FALLBACK_TABLE = "2026"
     private const val VPN_IPV4 = "198.51.100.1"
     private const val VPN_IPV6 = "fdfe:dcba:9876::1"
@@ -56,7 +64,13 @@ object RootVpnRoute {
 
     fun start(): Result {
         val res = runSuScript(
-            startScript(listOf(UID_RANGE), PRIORITY, listOf("0"), "非App进程路由"),
+            startScript(
+                NON_APP_RANGES,
+                PRIORITY,
+                listOf("0"),
+                "非App进程路由",
+                bypassUids = listOf(TETHER_DNS_UID),
+            ),
             timeoutSec = 60,
         ) ?: return Result(false, "su not found or timed out")
         Log.i(TAG, "start exit=${res.first}")
@@ -154,7 +168,7 @@ object RootVpnRoute {
               echo "vpn running, keep rule"
               exit 0
             fi
-            if ip rule show 2>/dev/null | grep -qE "uidrange $UID_RANGE|^[[:space:]]*($CLONE_PRIORITY|$LEGACY_CLONE_PRIORITY):"; then
+            if ip rule show 2>/dev/null | grep -qE "uidrange ($UID_RANGE|0-1051|1053-9999)|^[[:space:]]*($CLONE_PRIORITY|$LEGACY_CLONE_PRIORITY):.*iif lo uidrange"; then
               $cleanup
               ${cloneCleanupScript()}
             else
@@ -241,16 +255,28 @@ object RootVpnRoute {
     // -------------------------------------------------------------- scripts
 
     private fun cleanupScript(): String = """
-        ip rule del priority $PRIORITY uidrange $UID_RANGE 2>/dev/null
-        ip -6 rule del priority $PRIORITY uidrange $UID_RANGE 2>/dev/null
+        for R in $UID_RANGE 0-1051 1053-9999; do
+          ip rule del priority $PRIORITY iif lo uidrange ${'$'}R 2>/dev/null
+          ip rule del priority $PRIORITY uidrange ${'$'}R 2>/dev/null
+          ip -6 rule del priority $PRIORITY iif lo uidrange ${'$'}R 2>/dev/null
+          ip -6 rule del priority $PRIORITY uidrange ${'$'}R 2>/dev/null
+        done
         ip route flush table $FALLBACK_TABLE 2>/dev/null
         ip -6 route flush table $FALLBACK_TABLE 2>/dev/null
         echo cleaned
     """.trimIndent()
 
+    /**
+     * Delete only our own clone rules (priority + iif lo + uidrange)
+     * at [priority]. Deleting every rule at that priority could
+     * remove OEM/system rules (e.g. tethering) sharing priority 1000.
+     */
     private fun cleanupPriorityScript(priority: String): String = """
-        while ip rule del priority $priority 2>/dev/null; do :; done
-        while ip -6 rule del priority $priority 2>/dev/null; do :; done
+        for FAM in "" "-6"; do
+          ip ${'$'}FAM rule show 2>/dev/null | awk -v p="$priority:" '${'$'}1==p && /iif lo/ && /uidrange/ {for(i=1;i<=NF;i++) if(${'$'}i=="uidrange") print ${'$'}(i+1)}' | while read -r R; do
+            ip ${'$'}FAM rule del priority $priority iif lo uidrange "${'$'}R" 2>/dev/null
+          done
+        done
         echo cleaned
     """.trimIndent()
 
@@ -264,6 +290,7 @@ object RootVpnRoute {
         priority: String,
         verifyUids: List<String>,
         label: String,
+        bypassUids: List<String> = emptyList(),
     ): String {
         val addRules = ranges.joinToString("\n") { range ->
             "ip rule add priority $priority iif lo uidrange $range lookup \"\$TABLE\" || exit 23"
@@ -364,6 +391,8 @@ object RootVpnRoute {
         else
           echo "vpn ipv6 not present, ipv4 only"
         fi
+        echo "===== $label: 热点 DNS 放行校验 ====="
+        ${bypassUids.joinToString("\n") { uid -> bypassVerifyScript(uid) }}
         echo "===== $label: DNS 与防火墙 ====="
         ${dnsDiagScript()}
         ${firewallDiagScript()}
@@ -371,6 +400,31 @@ object RootVpnRoute {
         exit 0
         """.trimIndent()
     }
+
+    /** Hotspot DNS proxy must not route via the TUN (see TETHER_DNS_UID). */
+    private fun bypassVerifyScript(uid: String): String = """
+        R=${'$'}(ip route get 8.8.8.8 uid $uid 2>&1 | head -n 1)
+        echo "verify bypass uid=$uid (热点DNS代理) route: ${'$'}R"
+        case "${'$'}R" in *"dev ${'$'}TUN"*) echo "WARN: 热点DNS代理 uid=$uid 仍经 ${'$'}TUN，热点客户端可能拿到 fake-ip 显示网络不可用";; *) echo "verify bypass uid=$uid OK: 未经 ${'$'}TUN";; esac
+        echo "verify bypass uid=$uid dns-route: ${'$'}(ip route get 223.5.5.5 uid $uid 2>&1 | head -n 1)"
+    """.trimIndent()
+
+    /** Tethering state so a hotspot failure can be located from one report. */
+    private fun tetherDiagScript(): String = """
+        echo "--- 热点接口 ---"
+        ip -o addr show 2>&1 | grep -E ' (ap|wlan|rndis|usb|ncm)[0-9]* ' || echo "no tether interface addr found"
+        echo "--- 热点策略路由 (iif ap/wlan/rndis/usb) ---"
+        ip rule show 2>&1 | grep -E 'iif (ap|wlan|rndis|usb|ncm)' || echo "no tether ip rule found"
+        ip -6 rule show 2>&1 | grep -E 'iif (ap|wlan|rndis|usb|ncm)' || true
+        echo "--- 热点 DNS 代理 uid $TETHER_DNS_UID 路由 ---"
+        echo "route uid=$TETHER_DNS_UID: ${'$'}(ip route get 8.8.8.8 uid $TETHER_DNS_UID 2>&1 | head -n 1)"
+        echo "dns-route uid=$TETHER_DNS_UID: ${'$'}(ip route get 223.5.5.5 uid $TETHER_DNS_UID 2>&1 | head -n 1)"
+        echo "--- iptables nat/FORWARD (tether) ---"
+        iptables -t nat -S 2>&1 | grep -iE 'tether|MASQUERADE' | head -n 40
+        iptables -S FORWARD 2>&1 | head -n 20
+        iptables -t nat -L -n -v 2>&1 | grep -iE 'tether|MASQUERADE' | head -n 20
+        getprop 2>/dev/null | grep -iE 'tether' | head -n 10
+    """.trimIndent()
 
     private fun dnsDiagScript(): String = """
         echo "--- DNS settings ---"
@@ -428,6 +482,8 @@ object RootVpnRoute {
         echo "--- DNS 解析测试 (root uid 0 路径) ---"
         nslookup www.baidu.com 223.5.5.5 2>&1 | head -n 15 || echo "nslookup unavailable/failed exit=${'$'}?"
         ping -c 1 -W 2 223.5.5.5 2>&1 | head -n 5 || echo "ping 223.5.5.5 failed exit=${'$'}?"
+        echo "===== 热点 ====="
+        ${tetherDiagScript()}
         echo "===== 防火墙 ====="
         ${firewallDiagScript()}
         echo "===== 诊断快照完成 ====="

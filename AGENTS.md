@@ -28,7 +28,7 @@
 
 ## 约定
 
-- 四项增强功能上游适配时必须保留：非App进程走代理（Root，保留原 VPN、uidrange 0-9999 策略路由 priority 8000，规则带 `iif lo` 只劫本机流量）、LSPosed 隐藏 VPN、诊断日志、Root 开机自启动（与原开机启动互斥）。
+- 四项增强功能上游适配时必须保留：非App进程走代理（Root，保留原 VPN、uidrange 0-1051/1053-9999 策略路由 priority 8000，规则带 `iif lo` 只劫本机流量；热点 DNS 代理 uid 1052 AID_DNS_TETHER 必须排除，否则热点客户端拿到 fake-ip 显示网络不可用；分身清理只删自己 priority+iif lo+uidrange 的规则，禁止删光 priority 1000）、LSPosed 隐藏 VPN、诊断日志、Root 开机自启动（与原开机启动互斥）。
 - LSPosed 隐藏 VPN 的 native hook 只处理网卡枚举，直接读 `/proc`、`/sys`、DNS 和 HTTP 代理仍未覆盖；native 库加载失败、目标进程 ABI 不匹配时不能影响 Java 层 Hook。native 库使用 NDK 28.2.13676358 和 CMake 3.22.1 构建，arm64/x86_64 保留 16KB 页对齐。
 - ColorOS 分身：user 999（兼容 10），访问控制显示「应用名（分身）」，条目存 `userId:packageName`，VpnService 侧过滤带冒号条目；root uid 路由 priority 1000；请求页显示「应用名（分身）」+ 图标。
 - Android 17 跨 profile loopback 拦截：分身被 VPN 覆盖时跳过 `setHttpProxy` 全走 TUN，判断在 `Service.startVpn()` + `RootVpnRoute.shouldSkipSystemProxyForClones()`，分身缓存持久化且启动路径主动枚举刷新，缓存为空无法确认时日志写明原因不静默。黑名单按主包判断（系统把主包解析到所有用户）。
